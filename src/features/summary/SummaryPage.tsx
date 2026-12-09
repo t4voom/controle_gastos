@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion'
 import { ArrowDownLeft, CalendarRange, PiggyBank, TrendingDown, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useNavigate } from 'react-router'
 import { MonthSwitcher } from '@/components/app/month-switcher'
 import { PageHeader } from '@/components/app/page-header'
 import { PullToRefresh } from '@/components/app/pull-to-refresh'
@@ -27,10 +27,10 @@ import {
   topSlicesWithRest,
   totals,
 } from '@/domain/stats'
-import type { MonthKey } from '@/domain/types'
 import { cn } from '@/lib/cn'
 import { addMonthKey, capitalize, monthKey, monthLabel, monthRange, todayISO } from '@/lib/dates'
 import { formatBRL, formatPercent } from '@/lib/format'
+import { useMonthParam } from '@/lib/use-month-param'
 import { syncNow } from '@/sync/engine'
 import { spring } from '@/styles/motion'
 import { useTransactionEditor } from '../transactions/TransactionEditor'
@@ -45,10 +45,8 @@ const item = {
 
 export default function SummaryPage() {
   const today = todayISO()
-  const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  const rawMonth = params.get('mes')
-  const month: MonthKey = rawMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : monthKey(today)
+  const [month, setMonth] = useMonthParam(today)
   const prevMonth = addMonthKey(month, -1)
   // useTransactions usa só as strings de início/fim como dependência.
   const txs = useTransactions({ start: monthRange(prevMonth).start, end: monthRange(month).end })
@@ -86,7 +84,6 @@ export default function SummaryPage() {
     }
   }, [txs, recurring, month, today])
 
-  const setMonth = (m: MonthKey) => setParams(m === monthKey(today) ? {} : { mes: m }, { replace: true })
   const openCategory = (categoryId: string) =>
     navigate({ pathname: '/lancamentos', search: filtersToParams({ ...defaultFilters(today), month, categories: [categoryId] }, today).toString() })
 

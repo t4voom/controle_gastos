@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Recurring, Transaction } from './types'
 import {
+  averageExpenseByCategory,
+  roundBudget,
   budgetStatus,
   compare,
   compareWithPreviousMonth,
@@ -154,5 +156,25 @@ describe('resumo por categoria', () => {
     // Com só uma fatia sobrando, não vale criar "Demais".
     expect(topSlicesWithRest(slices.slice(0, 6), 5)).toHaveLength(6)
     expect(topSlicesWithRest(slices.slice(0, 6), 5).some((s) => s.categoryId === REST_ID)).toBe(false)
+  })
+})
+
+describe('sugestão de orçamento', () => {
+  it('média dos 3 meses anteriores, ignorando o mês atual', () => {
+    const list = [
+      tx('2026-09-10', 3000, { categoryId: 'a' }),
+      tx('2026-10-10', 6000, { categoryId: 'a' }),
+      tx('2026-11-10', 9000, { categoryId: 'a' }),
+      tx('2026-12-01', 99999, { categoryId: 'a' }),
+      tx('2026-08-10', 99999, { categoryId: 'a' }),
+    ]
+    expect(averageExpenseByCategory(list, '2026-12').get('a')).toBe(6000)
+  })
+
+  it('arredonda para valores redondos', () => {
+    expect(roundBudget(0)).toBe(0)
+    expect(roundBudget(12345)).toBe(13000)
+    expect(roundBudget(43210)).toBe(45000)
+    expect(roundBudget(123456)).toBe(130000)
   })
 })

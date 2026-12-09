@@ -229,3 +229,21 @@ export function topSlicesWithRest(slices: CategorySlice[], n = 5): CategorySlice
 function sumOf(values: number[]): number {
   return values.reduce((a, b) => a + b, 0)
 }
+
+/** Média mensal de gasto por categoria nos N meses ANTERIORES a `month` (sugestão de orçamento). */
+export function averageExpenseByCategory(list: Transaction[], month: MonthKey, n = 3): Map<string, number> {
+  const months = new Set(Array.from({ length: n }, (_, i) => addMonthKey(month, -(i + 1))))
+  const sums = new Map<string, number>()
+  for (const t of list) {
+    if (!isExpense(t) || !months.has(monthKey(t.date))) continue
+    sums.set(t.categoryId, (sums.get(t.categoryId) ?? 0) + t.amountCents)
+  }
+  return new Map([...sums].map(([id, cents]) => [id, Math.round(cents / n)]))
+}
+
+/** Arredonda para cima no múltiplo "redondo" mais próximo (R$ 10, 50 ou 100). */
+export function roundBudget(cents: number): number {
+  if (cents <= 0) return 0
+  const step = cents < 20000 ? 1000 : cents < 100000 ? 5000 : 10000
+  return Math.ceil(cents / step) * step
+}

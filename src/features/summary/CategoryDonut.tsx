@@ -33,7 +33,7 @@ export function CategoryDonut({ slices, total, resolve, previous, previousRest, 
   const focusCategory = focus && focus.categoryId !== REST_ID ? resolve(focus.categoryId) : null
 
   return (
-    <div className="flex flex-col items-center gap-5 md:flex-row md:items-start">
+    <div className="flex flex-col items-center gap-5">
       <div className="chart relative shrink-0" style={{ width: SIZE, height: SIZE }} onPointerLeave={() => setActive(null)}>
         <PieChart width={SIZE} height={SIZE} accessibilityLayer={false}>
           <Pie

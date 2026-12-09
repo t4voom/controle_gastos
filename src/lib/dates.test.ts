@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatTimeAgo,
   addDays,
   addMonthKey,
   addMonths,
@@ -52,5 +53,19 @@ describe('datas', () => {
     expect(greeting(new Date(2026, 0, 1, 9))).toBe('Bom dia')
     expect(greeting(new Date(2026, 0, 1, 14))).toBe('Boa tarde')
     expect(greeting(new Date(2026, 0, 1, 21))).toBe('Boa noite')
+  })
+})
+
+describe('formatTimeAgo', () => {
+  const now = new Date(2026, 11, 9, 15, 30)
+  it('recente', () => {
+    expect(formatTimeAgo(new Date(2026, 11, 9, 15, 29, 40).toISOString(), now)).toBe('agora mesmo')
+    expect(formatTimeAgo(new Date(2026, 11, 9, 15, 25).toISOString(), now)).toBe('há 5 min')
+    expect(formatTimeAgo(new Date(2026, 11, 9, 13, 10).toISOString(), now)).toBe('há 2 h')
+  })
+  it('dias anteriores', () => {
+    expect(formatTimeAgo(new Date(2026, 11, 8, 14, 3).toISOString(), now)).toBe('ontem às 14:03')
+    expect(formatTimeAgo(new Date(2026, 11, 4, 9, 15).toISOString(), now)).toBe('04/12 às 09:15')
+    expect(formatTimeAgo('lixo', now)).toBe('—')
   })
 })

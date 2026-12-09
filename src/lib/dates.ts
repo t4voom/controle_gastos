@@ -150,3 +150,20 @@ export function eachDay(start: ISODate, end: ISODate): ISODate[] {
   for (let d = start; d <= end; d = addDays(d, 1)) out.push(d)
   return out
 }
+
+/** "agora mesmo", "há 5 min", "há 2 h", "ontem às 14:03", "04/12 às 09:15". */
+export function formatTimeAgo(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso)
+  const ms = now.getTime() - then.getTime()
+  if (!Number.isFinite(ms)) return '—'
+  const min = Math.floor(ms / 60_000)
+  if (min < 1) return 'agora mesmo'
+  if (min < 60) return `há ${min} min`
+  const h = Math.floor(min / 60)
+  if (h < 12) return `há ${h} h`
+  const time = `${String(then.getHours()).padStart(2, '0')}:${String(then.getMinutes()).padStart(2, '0')}`
+  const diff = diffDays(toISODate(now), toISODate(then))
+  if (diff === 0) return `hoje às ${time}`
+  if (diff === -1) return `ontem às ${time}`
+  return `${formatDayMonth(toISODate(then))} às ${time}`
+}
