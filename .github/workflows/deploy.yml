@@ -38,6 +38,9 @@ jobs:
         env:
           # Publica em https://<usuario>.github.io/<repositorio>/
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Planilha do app (opcional). Fica em Settings › Secrets and variables ›
+          # Actions › SHEETS_URL, nunca no código. Com ela, o app só pede e-mail e senha.
+          VITE_SHEETS_URL: ${{ secrets.SHEETS_URL || vars.SHEETS_URL }}
 
       - name: Fallback de SPA (404 → index)
         run: cp dist/index.html dist/404.html

@@ -45,7 +45,7 @@ Não precisa criar abas nem colunas: o script faz isso sozinho.
    - `🔑 Chave de configuração: ABCD-EFGH-JKLM-NPQR-STUV`
 
 **Copie a chave de configuração.** Ela é usada uma vez, para criar a sua conta
-de dono (passo 5), e depois só se você esquecer a senha. Perdeu? Rode `setup`
+de dono (passo 6), e depois só se você esquecer a senha. Perdeu? Rode `setup`
 de novo: ele mostra a mesma chave.
 
 > 🔒 A chave fica guardada só no Apps Script (Configurações do projeto ›
@@ -68,22 +68,46 @@ de novo: ele mostra a mesma chave.
 > script sem login do Google. Sem entrar com e-mail e senha, o script recusa
 > qualquer pedido e não revela nada da planilha (só o nome dela).
 
-## 5. Conecte o app e crie sua conta
+## 5. Deixe o app com a sua planilha (uma vez)
 
-1. No app: **Mais › Configurações › Conectar planilha ou entrar**.
-2. Cole a **URL** (a que termina em `/exec`) e toque em **Continuar**.
-3. Como a planilha ainda não tem contas, o app mostra **Criar sua conta**. Preencha:
+Assim o app passa a ser **de uma planilha só**: em qualquer aparelho ele abre
+direto na tela de entrar e pede apenas **e-mail e senha**.
+
+1. No GitHub, abra o repositório › **Settings › Secrets and variables › Actions**.
+2. Clique em **New repository secret** e preencha:
+   - **Name:** `SHEETS_URL`
+   - **Secret:** a URL do passo 4 (a que termina em `/exec`)
+3. Clique em **Add secret**.
+4. Vá em **Actions › Deploy no GitHub Pages › Run workflow › Run workflow** e
+   espere ficar verde (uns 2 minutos).
+
+> 🔒 A URL não vai para o código: fica guardada no GitHub e entra só no site
+> publicado. Sozinha ela não dá acesso a nada: sem e-mail e senha o script
+> recusa tudo, e contas novas só são criadas com convite.
+>
+> Pulou este passo? Também funciona: aí cada aparelho cola a URL uma vez em
+> **Configurações › Conectar planilha ou entrar**.
+
+Criou uma implantação nova no Apps Script (URL diferente)? Atualize o secret e
+rode o **Run workflow** de novo.
+
+## 6. Crie sua conta de dono
+
+1. Abra o app. Com a planilha fixa, ele já abre em **Criar sua conta** (sem o
+   passo 5: **Mais › Configurações › Conectar planilha ou entrar**, cole a URL e
+   toque em **Continuar**).
+2. Preencha:
    - **Chave de configuração** (do passo 3);
    - **seu nome** (aparece na coluna "Quem" da planilha);
    - **e-mail** e **senha** (mínimo de 8 caracteres).
-4. Toque em **Criar conta e conectar**.
+3. Toque em **Criar conta e conectar**.
 
 Pronto! Você é o **dono** da planilha. O app envia tudo o que já estava no
 aparelho e, dali em diante, sincroniza sozinho: ao abrir, a cada 3 minutos com
 o app aberto e logo depois de cada lançamento. O indicador no topo da tela
 mostra o status.
 
-## 6. Convide sua namorada (ou quem quiser)
+## 7. Convide sua namorada (ou quem quiser)
 
 1. No seu app: **Mais › Configurações › Pessoas › Convidar pessoa**.
 2. Toque em **Compartilhar** ou **Mandar pelo WhatsApp** (ou **Copiar link**).
@@ -99,18 +123,18 @@ Com mais de uma pessoa na planilha:
   **Todos · Eu · Ana**;
 - a planilha ganha a coluna **Quem** com o nome de cada pessoa.
 
-> 📱 **iPhone:** se ela abrir o convite no Safari e depois **instalar o app na
-> tela de início**, o app instalado começa sem conta (o iPhone separa os dois).
-> É só abrir o app instalado, tocar em **Entrar** e colar o mesmo link do
-> convite (ou o "link de acesso" que aparece depois de criar a conta). Ela entra
-> com o e-mail e a senha que criou.
+> 📱 **iPhone:** o app instalado na tela de início começa sem conta (o iPhone
+> separa ele do Safari). Com a planilha fixa, é só abrir e entrar com o e-mail e
+> a senha. Sem ela, toque em **Entrar** e cole o mesmo link do convite.
 
-## 7. Seus outros aparelhos
+## 8. Seus outros aparelhos
 
-Em **Configurações › Conta**, toque em **Entrar em outro aparelho**: o app
-copia um link que já abre a tela de entrar com a planilha preenchida. Abra esse
-link no outro aparelho e entre com seu e-mail e senha. (Também funciona colar a
-URL do Web App em **Conectar planilha ou entrar**.)
+Com a planilha fixa (passo 5): abra o app no celular, digite **e-mail e senha**
+e pronto. Vale para você e para quem você convidou.
+
+Sem ela: em **Configurações › Conta**, toque em **Entrar em outro aparelho**. O
+app copia um link que já abre a tela de entrar com a planilha preenchida; abra
+esse link no outro aparelho.
 
 ---
 
@@ -192,9 +216,10 @@ A **URL continua a mesma** e as contas continuam valendo: não precisa mudar
 nada no app.
 
 > Se você criar uma **Nova implantação** em vez de editar a existente, o Google
-> gera uma URL nova. Nesse caso, em cada aparelho: **Configurações › Usar outra
-> planilha**, cole a URL nova e entre com o mesmo e-mail e senha (as contas
-> continuam as mesmas).
+> gera uma URL nova. Com a planilha fixa, troque o secret `SHEETS_URL` e rode o
+> **Run workflow** (passo 5): os aparelhos passam a usar a URL nova sozinhos.
+> Sem ela, em cada aparelho: **Configurações › Usar outra planilha**, cole a URL
+> nova e entre com o mesmo e-mail e senha (as contas continuam as mesmas).
 
 ---
 
@@ -210,9 +235,10 @@ nada no app.
 | **O script da planilha está desatualizado** | O `Code.gs` da planilha é de uma versão antiga, sem login. Siga "Atualizando o script" acima. |
 | **Não foi possível falar com o Apps Script** | Confira: (1) a URL termina em `/exec`; (2) em "Quem pode acessar" está **Qualquer pessoa**; (3) a implantação não foi arquivada (Implantar › Gerenciar implantações). |
 | **A URL respondeu, mas não é a API do app** | O script ou a implantação foram apagados. Refaça os passos 2 a 5. |
+| **O app ainda pede a URL** | O secret `SHEETS_URL` não chegou ao site: confira o nome (exatamente `SHEETS_URL`), se a URL termina em `/exec` e rode **Actions › Deploy no GitHub Pages › Run workflow**. No celular, feche e abra o app para pegar a versão nova. |
 | **URL inválida** | Use a "URL do app da Web" da implantação, não o endereço da planilha nem a URL de teste `/dev`. |
 | **Sem internet / Offline · X pendentes** | Nada a fazer: os lançamentos ficam guardados no aparelho e sobem sozinhos quando a conexão voltar. |
-| **Apaguei a planilha** | Crie uma nova seguindo este guia desde o passo 1. No app: **Configurações › Usar outra planilha**, cole a URL nova e crie a conta de novo. O app reenvia tudo o que está guardado no aparelho. |
+| **Apaguei a planilha** | Crie uma nova seguindo este guia desde o passo 1 (com a planilha fixa, troque o secret `SHEETS_URL`; sem ela, use **Configurações › Usar outra planilha**) e crie a conta de novo. O app reenvia tudo o que está guardado no aparelho. |
 | **Apaguei uma aba** | Na próxima sincronização o script recria a aba vazia. Para repovoar: **Configurações › Reenviar todos os dados**. |
 | **Datas com um dia de diferença** | Confira o fuso em **Arquivo › Configurações › Fuso horário** (ex.: GMT-03:00 São Paulo). |
 

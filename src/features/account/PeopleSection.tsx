@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { cn } from '@/lib/cn'
 import { copyText, shareLink, whatsappLink } from '@/lib/share'
 import { cancelInvite, createInvite, createResetLink, listPeople, removePerson, type PendingInvite, type Person } from '@/sync/api'
-import { appLink, loadConfig, type SessionUser } from '@/sync/config'
+import { appLink, fixedSheetsUrl, loadConfig, type SessionUser } from '@/sync/config'
 import { firstName, savePeople, usePeople } from '@/sync/people'
 import { Avatar } from './fields'
 import { errorMessage } from './helpers'
@@ -19,6 +19,9 @@ interface ShareTarget {
   expiresAt: string
   name?: string
 }
+
+/** Com a planilha fixa no app, o link só precisa do código. */
+const inviteLink = (url: string, code: string) => appLink('convite', fixedSheetsUrl() ? { c: code } : { u: url, c: code })
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })
 
@@ -69,7 +72,7 @@ export function PeopleSection({ me }: { me: SessionUser }) {
     const r = await withConfig((config) => createInvite(config).then((res) => ({ res, url: config.url })))
     if (!r) return
     setInvites(r.res.invites)
-    setShare({ kind: 'invite', link: appLink('convite', { u: r.url, c: r.res.code }), expiresAt: r.res.expiresAt })
+    setShare({ kind: 'invite', link: inviteLink(r.url, r.res.code), expiresAt: r.res.expiresAt })
   }
 
   const onResetLink = async (person: Person) => {
@@ -77,7 +80,7 @@ export function PeopleSection({ me }: { me: SessionUser }) {
     const r = await withConfig((config) => createResetLink(config, person.id).then((res) => ({ res, url: config.url })))
     if (!r) return
     setInvites(r.res.invites)
-    setShare({ kind: 'reset', link: appLink('convite', { u: r.url, c: r.res.code }), expiresAt: r.res.expiresAt, name: person.name })
+    setShare({ kind: 'reset', link: inviteLink(r.url, r.res.code), expiresAt: r.res.expiresAt, name: person.name })
   }
 
   const onRemove = async (person: Person) => {

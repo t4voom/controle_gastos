@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast'
 import { copyText } from '@/lib/share'
 import { acceptInvite, inviteInfo, type AuthResult, type InviteInfo } from '@/sync/api'
 import { startSession } from '@/sync/account'
-import { appLink, checkWebAppUrl, extractWebAppUrl, isSignedIn } from '@/sync/config'
+import { appLink, checkWebAppUrl, extractWebAppUrl, fixedSheetsUrl, isSignedIn } from '@/sync/config'
 import { firstName } from '@/sync/people'
 import { useSheetsConfig } from '@/sync/useConfig'
 import { EMAIL_RE, errorMessage, MIN_PASSWORD, useLocalTransactionCount } from './helpers'
@@ -26,7 +26,8 @@ export default function InvitePage() {
   const navigate = useNavigate()
   const config = useSheetsConfig()
   const localCount = useLocalTransactionCount()
-  const url = extractWebAppUrl(params.get('u') ?? '')
+  const fixed = fixedSheetsUrl()
+  const url = fixed || extractWebAppUrl(params.get('u') ?? '')
   const code = (params.get('c') ?? '').trim()
   const badLink = !code || !!checkWebAppUrl(url)
   const blocked = isSignedIn(config) && !badLink
@@ -65,22 +66,34 @@ export default function InvitePage() {
             <CheckCircle2 className="size-6 shrink-0 text-income" />
             <p className="text-body text-fg-muted">Tudo pronto. Os lançamentos da planilha já estão chegando neste aparelho.</p>
           </Card>
-          <Card className="space-y-3">
-            <p className="flex gap-3 text-small text-fg-muted">
-              <Smartphone className="mt-0.5 size-4 shrink-0 text-accent" />
-              <span>
-                <strong className="text-fg">Vai instalar o app na tela de início?</strong> No iPhone, o app instalado começa sem conta: abra ele,
-                toque em <strong className="text-fg">Entrar</strong> e cole este link de acesso.
-              </span>
-            </p>
-            <Button
-              variant="secondary"
-              block
-              onClick={async () => toast((await copyText(accessLink)) ? { title: 'Link de acesso copiado' } : { title: 'Não deu para copiar', variant: 'error' })}
-            >
-              <Copy /> Copiar link de acesso
-            </Button>
-          </Card>
+          {fixed ? (
+            <Card>
+              <p className="flex gap-3 text-small text-fg-muted">
+                <Smartphone className="mt-0.5 size-4 shrink-0 text-accent" />
+                <span>
+                  <strong className="text-fg">Em outro aparelho</strong> (ou no app instalado na tela de início), é só abrir o app e entrar com{' '}
+                  <strong className="text-fg">{state.user.email}</strong> e a sua senha.
+                </span>
+              </p>
+            </Card>
+          ) : (
+            <Card className="space-y-3">
+              <p className="flex gap-3 text-small text-fg-muted">
+                <Smartphone className="mt-0.5 size-4 shrink-0 text-accent" />
+                <span>
+                  <strong className="text-fg">Vai instalar o app na tela de início?</strong> No iPhone, o app instalado começa sem conta: abra ele,
+                  toque em <strong className="text-fg">Entrar</strong> e cole este link de acesso.
+                </span>
+              </p>
+              <Button
+                variant="secondary"
+                block
+                onClick={async () => toast((await copyText(accessLink)) ? { title: 'Link de acesso copiado' } : { title: 'Não deu para copiar', variant: 'error' })}
+              >
+                <Copy /> Copiar link de acesso
+              </Button>
+            </Card>
+          )}
           <Button size="lg" block onClick={() => navigate('/', { replace: true })}>
             Começar
           </Button>

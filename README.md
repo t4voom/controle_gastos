@@ -101,15 +101,23 @@ Siga o passo a passo em **[SETUP-SHEETS.md](SETUP-SHEETS.md)**. São uns 10 minu
 2. Colar o script [`apps-script/Code.gs`](apps-script/Code.gs).
 3. Rodar a função `setup` (autoriza o script e mostra a **chave de configuração**).
 4. Publicar como Web App.
-5. No app, colar a URL e criar a conta de dono (chave + nome + e-mail + senha).
-6. Convidar quem quiser: **Configurações › Pessoas › Convidar pessoa**.
+5. **Fixar a planilha no app:** guardar a URL do Web App no secret `SHEETS_URL` do GitHub e publicar de
+   novo. A partir daí o app é de uma planilha só: abre na tela de entrar e pede apenas e-mail e senha,
+   em qualquer aparelho.
+6. Criar a conta de dono (chave + nome + e-mail + senha).
+7. Convidar quem quiser: **Configurações › Pessoas › Convidar pessoa**.
 
-O guia também explica como entrar em outros aparelhos, recuperar a senha, remover alguém, atualizar
-(republicar) o script e resolver os erros mais comuns.
+Sem o secret, o app continua funcionando como antes: cada aparelho cola a URL uma vez.
+
+O guia também explica como recuperar a senha, remover alguém, atualizar (republicar) o script e
+resolver os erros mais comuns.
 
 > 🔒 **Segurança:**
-> - A URL do Web App, a chave de configuração e as sessões **nunca vão para o repositório**. A URL e a
->   sessão ficam só no aparelho; a senha não fica guardada em lugar nenhum.
+> - A URL do Web App, a chave de configuração e as sessões **nunca vão para o repositório**. A sessão
+>   fica só no aparelho; a senha não fica guardada em lugar nenhum.
+> - Com a planilha fixa, a URL fica num *secret* do GitHub e entra no site publicado (é assim que o
+>   celular sabe qual planilha usar). Sozinha, ela não abre nada: sem e-mail e senha o script recusa
+>   tudo e não mostra nenhum dado (só o nome da planilha), e contas novas só nascem com convite.
 > - As contas ficam nas Propriedades do script da sua planilha, com a senha só como hash PBKDF2-SHA256
 >   com sal. Convites e links de nova senha guardam só o hash do código.
 > - Há limite de tentativas de senha e de chave. Trocar a senha ou remover alguém derruba as sessões.

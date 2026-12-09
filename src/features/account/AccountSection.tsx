@@ -13,7 +13,7 @@ import { formatTimeAgo } from '@/lib/dates'
 import { SETUP_GUIDE_URL } from '@/lib/links'
 import { copyText } from '@/lib/share'
 import { forgetSpreadsheet, signOut } from '@/sync/account'
-import { appLink, isSignedIn, loadConfig } from '@/sync/config'
+import { appLink, fixedSheetsUrl, isSignedIn, loadConfig } from '@/sync/config'
 import { syncNow, type SyncPhase } from '@/sync/engine'
 import { useSheetsConfig } from '@/sync/useConfig'
 import { useSyncState } from '@/sync/useSync'
@@ -31,6 +31,8 @@ export function AccountSection() {
   const [passwordOpen, setPasswordOpen] = useState(false)
 
   const signedIn = isSignedIn(config)
+  /** Planilha fixa no app: nada de trocar de planilha nem mandar link com a URL. */
+  const fixed = !!fixedSheetsUrl()
   const expired = sync.error?.code === 'UNAUTHORIZED'
 
   const onSyncNow = async () => {
@@ -106,8 +108,8 @@ export function AccountSection() {
 
       {!config && (
         <div className="mt-4 space-y-3">
-          <Button size="lg" block onClick={() => navigate('/conectar')}>
-            <LogIn /> Conectar planilha ou entrar
+          <Button size="lg" block onClick={() => navigate(fixed ? '/entrar' : '/conectar')}>
+            <LogIn /> {fixed ? 'Entrar' : 'Conectar planilha ou entrar'}
           </Button>
           <p className="text-center text-small text-fg-subtle">Recebeu um convite? Abra o link dele neste aparelho.</p>
         </div>
@@ -118,9 +120,11 @@ export function AccountSection() {
           <Button size="lg" block onClick={() => navigate('/entrar')}>
             <LogIn /> Entrar
           </Button>
-          <div className="-mx-2">
-            <SettingsRow icon={<Unplug />} label="Usar outra planilha" hint="Esquece a URL desta planilha neste aparelho." onClick={() => setConfirm('forget')} />
-          </div>
+          {!fixed && (
+            <div className="-mx-2">
+              <SettingsRow icon={<Unplug />} label="Usar outra planilha" hint="Esquece a URL desta planilha neste aparelho." onClick={() => setConfirm('forget')} />
+            </div>
+          )}
         </div>
       )}
 
@@ -134,9 +138,9 @@ export function AccountSection() {
             disabled={busy}
           />
           <SettingsRow icon={<KeyRound />} label="Trocar senha" hint="Os outros aparelhos vão pedir para entrar de novo." onClick={() => setPasswordOpen(true)} />
-          <SettingsRow icon={<Link2 />} label="Entrar em outro aparelho" hint="Copia um link que já abre a tela de entrar." onClick={onCopyAccessLink} />
+          {!fixed && <SettingsRow icon={<Link2 />} label="Entrar em outro aparelho" hint="Copia um link que já abre a tela de entrar." onClick={onCopyAccessLink} />}
           <SettingsRow icon={<UploadCloud />} label="Reenviar todos os dados" hint="Para repovoar uma planilha ou aba apagada." onClick={() => setConfirm('resend')} disabled={busy} />
-          <SettingsRow icon={<Unplug />} label="Usar outra planilha" hint="Os lançamentos deste aparelho vão junto para a nova." onClick={() => setConfirm('forget')} />
+          {!fixed && <SettingsRow icon={<Unplug />} label="Usar outra planilha" hint="Os lançamentos deste aparelho vão junto para a nova." onClick={() => setConfirm('forget')} />}
           <SettingsRow icon={<LogOut />} label="Sair da conta" hint="Apaga os dados deste aparelho; a planilha continua igual." onClick={() => setConfirm('signout')} tone="danger" />
         </div>
       )}

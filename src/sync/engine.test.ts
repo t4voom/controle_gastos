@@ -7,7 +7,7 @@ import { parseStartBalance } from '@/domain/balance'
 import { OUTROS_ID } from '@/domain/categories'
 import { signOut, startSession } from './account'
 import { acceptInvite, createInvite, login, ping, setupOwner, status } from './api'
-import { appLink, checkWebAppUrl, extractWebAppUrl, loadConfig, saveConfig, type SheetsConfig } from './config'
+import { __setFixedSheetsUrl, appLink, checkWebAppUrl, extractWebAppUrl, fixedSheetsUrl, loadConfig, saveConfig, type SheetsConfig } from './config'
 import { __resetSyncState, syncNow, syncStore } from './engine'
 import { __resetPeople, loadPeople } from './people'
 
@@ -365,5 +365,45 @@ describe('config', () => {
   it('formato antigo da configuração ({url, token}) vira "precisa entrar"', () => {
     localStorage.setItem('cg.sheets', JSON.stringify({ url: URL_OK, token: 'antigo' }))
     expect(loadConfig()).toEqual({ url: URL_OK, session: '', user: null })
+  })
+})
+
+describe('planilha fixa no deploy', () => {
+  const FIXED = 'https://script.google.com/macros/s/AKfycbFIXA/exec'
+  afterEach(() => __setFixedSheetsUrl(''))
+
+  it('sem a variável, cada aparelho usa a URL que informou', () => {
+    expect(fixedSheetsUrl()).toBe('')
+    saveConfig({ url: URL_OK, session: 's', user: null })
+    expect(loadConfig()?.url).toBe(URL_OK)
+  })
+
+  it('com a variável, a planilha do app vale sempre e a sessão continua', () => {
+    __setFixedSheetsUrl(`  ${FIXED} `)
+    expect(fixedSheetsUrl()).toBe(FIXED)
+    expect(loadConfig()).toBeNull()
+    const user = { id: 'u1', name: 'Gustavo', email: 'g@x.co', role: 'owner' as const }
+    localStorage.setItem('cg.sheets', JSON.stringify({ url: URL_OK, session: 'v1.abc', user }))
+    expect(loadConfig()).toEqual({ url: FIXED, session: 'v1.abc', user })
+    localStorage.setItem('cg.sheets', JSON.stringify({ session: '', user }))
+    expect(loadConfig()).toEqual({ url: FIXED, session: '', user })
+  })
+
+  it('valor inválido é ignorado (o app volta a pedir a URL)', () => {
+    __setFixedSheetsUrl('https://script.google.com/macros/s/AKfy/dev')
+    expect(fixedSheetsUrl()).toBe('')
+    __setFixedSheetsUrl('não é uma url')
+    expect(fixedSheetsUrl()).toBe('')
+  })
+
+  it('entra só com e-mail e senha na planilha fixa', async () => {
+    __setFixedSheetsUrl(URL_OK)
+    await setupOwner(fixedSheetsUrl(), { setupKey: TEST_SETUP_KEY, ...OWNER })
+    const auth = await login(fixedSheetsUrl(), { email: OWNER.email, password: OWNER.password })
+    await startSession(fixedSheetsUrl(), auth)
+    await createTransactions([draft])
+    const report = await syncNow()
+    expect(report.ok).toBe(true)
+    expect(lancamentos()).toHaveLength(1)
   })
 })

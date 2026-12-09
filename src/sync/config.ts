@@ -1,7 +1,12 @@
 /**
  * Conexão com a planilha: URL do Web App + sessão da pessoa que entrou.
- * Fica SÓ neste aparelho (localStorage) — nunca vai para o repositório nem
- * para a planilha. A senha não é guardada: só a sessão assinada pelo script.
+ *
+ * A URL vem da configuração do deploy (VITE_SHEETS_URL, um "secret" do
+ * GitHub: nunca fica no código). Com ela o app é de uma planilha só e pede
+ * apenas e-mail e senha. Sem ela, cada aparelho informa a URL uma vez.
+ *
+ * A sessão fica só neste aparelho (localStorage). A senha não é guardada:
+ * só a sessão assinada pelo script.
  */
 import { createEmitter } from '@/lib/events'
 
@@ -36,10 +41,12 @@ export function loadConfig(): SheetsConfig | null {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<SheetsConfig>
-    if (typeof parsed.url !== 'string' || !parsed.url) return null
+    // Com planilha fixa, ela vale sempre (mesmo que o aparelho tenha outra guardada).
+    const url = fixedUrl || (typeof parsed.url === 'string' ? parsed.url : '')
+    if (!url) return null
     // Formato antigo ({url, token}): continua com a URL, mas precisa entrar.
     return {
-      url: parsed.url,
+      url,
       session: typeof parsed.session === 'string' ? parsed.session : '',
       user: isUser(parsed.user) ? parsed.user : null,
     }
@@ -118,4 +125,23 @@ export const URL_PROBLEM_MESSAGES: Record<Exclude<UrlProblem, null>, string> = {
 /** Link do app que já abre a tela certa com a URL da planilha preenchida. */
 export function appLink(route: 'entrar' | 'convite', params: Record<string, string>, base = `${location.origin}${location.pathname}`): string {
   return `${base}#/${route}?${new URLSearchParams(params).toString()}`
+}
+
+/* ── Planilha fixa ──────────────────────────────────────── */
+
+function readFixedUrl(raw: unknown): string {
+  const url = typeof raw === 'string' ? extractWebAppUrl(raw) : ''
+  return url && !checkWebAppUrl(url) ? url : ''
+}
+
+let fixedUrl = readFixedUrl(import.meta.env.VITE_SHEETS_URL)
+
+/** URL da planilha do app, definida no deploy ('' se cada aparelho informa a sua). */
+export function fixedSheetsUrl(): string {
+  return fixedUrl
+}
+
+/** Para testes. */
+export function __setFixedSheetsUrl(url: string): void {
+  fixedUrl = readFixedUrl(url)
 }

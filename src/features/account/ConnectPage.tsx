@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpen, CheckCircle2, KeyRound, Link2, LoaderCircle, LogIn, Sparkles, UserPlus } from 'lucide-react'
+import { ArrowLeft, BookOpen, CheckCircle2, KeyRound, Link2, LoaderCircle, LogIn, RefreshCw, Sparkles, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/app/page-header'
@@ -9,7 +9,7 @@ import { toast } from '@/components/ui/toast'
 import { SETUP_GUIDE_URL } from '@/lib/links'
 import { login, recoverAccount, setupOwner, status, type AuthResult, type StatusResult } from '@/sync/api'
 import { startSession } from '@/sync/account'
-import { checkWebAppUrl, extractWebAppUrl, isSignedIn, URL_PROBLEM_MESSAGES } from '@/sync/config'
+import { checkWebAppUrl, extractWebAppUrl, fixedSheetsUrl, isSignedIn, URL_PROBLEM_MESSAGES } from '@/sync/config'
 import { firstName } from '@/sync/people'
 import { useSheetsConfig } from '@/sync/useConfig'
 import { EmailField, ErrorNote, LocalDataChoice, NameField, PasswordField } from './fields'
@@ -26,8 +26,9 @@ const TITLES: Record<Step, string> = {
 }
 
 /**
- * Conectar a planilha e entrar: cola a URL → o script diz se já tem dono →
- * cria a conta do dono (com a chave de configuração) ou entra com e-mail e senha.
+ * Entrar: o script diz se a planilha já tem dono → cria a conta do dono (com
+ * a chave de configuração) ou entra com e-mail e senha. Com a planilha fixa
+ * no deploy, não há passo de URL; sem ela, a pessoa cola a URL antes.
  */
 export default function ConnectPage() {
   const [params] = useSearchParams()
@@ -35,7 +36,8 @@ export default function ConnectPage() {
   const navigate = useNavigate()
   const localCount = useLocalTransactionCount()
 
-  const initialUrl = extractWebAppUrl(params.get('u') ?? config?.url ?? '')
+  const fixed = fixedSheetsUrl()
+  const initialUrl = fixed || extractWebAppUrl(params.get('u') ?? config?.url ?? '')
   const autoCheck = !!initialUrl && !checkWebAppUrl(initialUrl) && !isSignedIn(config)
 
   const [url, setUrl] = useState(initialUrl)
@@ -46,7 +48,7 @@ export default function ConnectPage() {
   const [tried, setTried] = useState(false)
 
   const [name, setName] = useState('')
-  const [email, setEmail] = useState(config?.user?.email ?? '')
+  const [email, setEmail] = useState(params.get('e') ?? config?.user?.email ?? '')
   const [password, setPassword] = useState('')
   const [setupKey, setSetupKey] = useState('')
   const [keepLocal, setKeepLocal] = useState(true)
@@ -174,7 +176,7 @@ export default function ConnectPage() {
 
   return (
     <>
-      <PageHeader title={TITLES[step]} eyebrow={eyebrow} />
+      <PageHeader title={fixed && (step === 'url' || step === 'checking') ? 'Entrar' : TITLES[step]} eyebrow={eyebrow} />
 
       {step === 'checking' && (
         <Card className="flex items-center gap-3 text-body text-fg-muted">
@@ -182,7 +184,17 @@ export default function ConnectPage() {
         </Card>
       )}
 
-      {step === 'url' && (
+      {step === 'url' && fixed && (
+        <Card className="space-y-4">
+          <p className="text-body text-fg-muted">Não deu para falar com a planilha agora.</p>
+          <ErrorNote message={error} />
+          <Button size="lg" block disabled={busy} onClick={() => void onCheck()}>
+            {busy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />} Tentar de novo
+          </Button>
+        </Card>
+      )}
+
+      {step === 'url' && !fixed && (
         <form onSubmit={onCheck} className="space-y-3">
           <Card className="space-y-4">
             <p className="text-body text-fg-muted">
@@ -271,7 +283,7 @@ export default function ConnectPage() {
             <Button type="submit" size="lg" block disabled={busy}>
               {busy ? <LoaderCircle className="animate-spin" /> : <UserPlus />} Criar conta e conectar
             </Button>
-            <BackLink onClick={changeSheet}>Usar outra planilha</BackLink>
+            {!fixed && <BackLink onClick={changeSheet}>Usar outra planilha</BackLink>}
           </Card>
         </form>
       )}
@@ -290,9 +302,15 @@ export default function ConnectPage() {
               <Button variant="ghost" size="sm" onClick={() => goTo('recover')}>
                 Esqueci a senha
               </Button>
-              <BackLink onClick={changeSheet}>Usar outra planilha</BackLink>
+              {!fixed && <BackLink onClick={changeSheet}>Usar outra planilha</BackLink>}
             </div>
           </Card>
+          {fixed && (
+            <p className="mt-4 flex gap-3 px-1 text-small text-fg-subtle">
+              <UserPlus className="mt-0.5 size-4 shrink-0" />
+              <span>Ainda não tem conta? Peça um convite para quem cuida da planilha (em Configurações › Pessoas) e abra o link neste aparelho.</span>
+            </p>
+          )}
         </form>
       )}
 
@@ -333,7 +351,7 @@ export default function ConnectPage() {
         </form>
       )}
 
-      {step !== 'url' && step !== 'checking' && (
+      {step !== 'url' && step !== 'checking' && (!fixed || step === 'setup') && (
         <a href={SETUP_GUIDE_URL} target="_blank" rel="noreferrer" className="mt-4 flex items-center justify-center gap-1.5 text-small text-fg-subtle">
           <BookOpen className="size-4" /> Guia da planilha
         </a>
