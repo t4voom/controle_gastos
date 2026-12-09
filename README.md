@@ -111,6 +111,11 @@ publica em **https://t4voom.github.io/controle_gastos/**.
 
 Recomendado: em **Settings › General › Default branch**, deixe a `main` como branch padrão.
 
+> **Site abre em branco?** Confira se em **Settings › Pages › Source** está **GitHub Actions**. Na opção
+> "Deploy from a branch" o GitHub publica os arquivos crus do projeto (que não funcionam no navegador)
+> e ignora o build do workflow. Depois de trocar, rode o workflow de novo em **Actions › Deploy no
+> GitHub Pages › Run workflow**.
+
 > Se você fizer um fork com outro nome de repositório, não precisa mudar nada: o workflow calcula o
 > caminho (`/nome-do-repo/`) sozinho.
 
