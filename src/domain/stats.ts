@@ -192,3 +192,40 @@ export function groupByDay(list: Transaction[]): { date: ISODate; items: Transac
       return { date, items: sorted, expense: t.expense, income: t.income }
     })
 }
+
+/**
+ * Gastos por categoria no mês anterior. Se `month` é o mês atual, conta só
+ * até o mesmo dia (comparação justa, igual a compareWithPreviousMonth).
+ */
+export function previousCategoryTotals(list: Transaction[], month: MonthKey, today: ISODate): Map<string, number> {
+  const prev = addMonthKey(month, -1)
+  const cutDay = month === monthKey(today) ? Number(today.slice(8, 10)) : 31
+  const map = new Map<string, number>()
+  for (const t of list) {
+    if (!isExpense(t) || !inMonth(t, prev) || Number(t.date.slice(8, 10)) > cutDay) continue
+    map.set(t.categoryId, (map.get(t.categoryId) ?? 0) + t.amountCents)
+  }
+  return map
+}
+
+export const REST_ID = '__demais__'
+
+/** Mantém as N maiores fatias e junta o resto em "Demais" (gráfico legível). */
+export function topSlicesWithRest(slices: CategorySlice[], n = 5): CategorySlice[] {
+  if (slices.length <= n + 1) return slices
+  const top = slices.slice(0, n)
+  const rest = slices.slice(n)
+  return [
+    ...top,
+    {
+      categoryId: REST_ID,
+      cents: sumOf(rest.map((s) => s.cents)),
+      share: sumOf(rest.map((s) => s.share)),
+      count: sumOf(rest.map((s) => s.count)),
+    },
+  ]
+}
+
+function sumOf(values: number[]): number {
+  return values.reduce((a, b) => a + b, 0)
+}

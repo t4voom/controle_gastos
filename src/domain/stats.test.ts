@@ -9,8 +9,11 @@ import {
   expensesByCategory,
   groupByDay,
   lastDays,
+  previousCategoryTotals,
+  REST_ID,
   projectMonthExpense,
   topExpenses,
+  topSlicesWithRest,
   totals,
 } from './stats'
 
@@ -122,5 +125,34 @@ describe('estatísticas', () => {
     const groups = groupByDay(list.filter((t) => !t.deleted))
     expect(groups.map((g) => g.date)).toEqual(['2026-12-08', '2026-12-02', '2026-12-01', '2026-11-03'])
     expect(groups[1]).toMatchObject({ expense: 3000, income: 500000 })
+  })
+})
+
+describe('resumo por categoria', () => {
+  it('mês anterior no mesmo período quando é o mês atual', () => {
+    const list = [
+      tx('2026-11-05', 1000, { categoryId: 'a' }),
+      tx('2026-11-20', 9000, { categoryId: 'a' }),
+      tx('2026-11-07', 500, { categoryId: 'b' }),
+      tx('2026-11-08', 700, { categoryId: 'b', type: 'income' }),
+      tx('2026-12-03', 400, { categoryId: 'a' }),
+    ]
+    const cur = previousCategoryTotals(list, '2026-12', '2026-12-09')
+    expect(cur.get('a')).toBe(1000)
+    expect(cur.get('b')).toBe(500)
+    const closed = previousCategoryTotals(list, '2026-12', '2027-01-15')
+    expect(closed.get('a')).toBe(10000)
+  })
+
+  it('agrupa o excedente em Demais', () => {
+    const slices = expensesByCategory(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((c, i) => tx('2026-12-01', (10 - i) * 100, { categoryId: c })))
+    const grouped = topSlicesWithRest(slices, 5)
+    expect(grouped).toHaveLength(6)
+    expect(grouped[5].categoryId).toBe(REST_ID)
+    expect(grouped[5].cents).toBe(500 + 400 + 300)
+    expect(grouped.reduce((a, s) => a + s.share, 0)).toBeCloseTo(1)
+    // Com só uma fatia sobrando, não vale criar "Demais".
+    expect(topSlicesWithRest(slices.slice(0, 6), 5)).toHaveLength(6)
+    expect(topSlicesWithRest(slices.slice(0, 6), 5).some((s) => s.categoryId === REST_ID)).toBe(false)
   })
 })

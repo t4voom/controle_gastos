@@ -182,6 +182,45 @@
   }
 }
 
+/*
+ * Gráficos (Recharts): cores vêm dos tokens via CSS, não de atributos SVG,
+ * para seguir o tema claro/escuro sem recriar o gráfico.
+ */
+.chart .recharts-text {
+  fill: var(--fg-subtle);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.chart .recharts-cartesian-grid line {
+  stroke: var(--line);
+}
+.chart .recharts-cartesian-axis-line {
+  stroke: var(--line-strong);
+}
+.chart .recharts-tooltip-cursor {
+  fill: var(--line-strong);
+  stroke: none;
+}
+.chart .recharts-reference-line line {
+  stroke: var(--fg-subtle);
+}
+.chart .recharts-reference-line .recharts-label {
+  fill: var(--fg-muted);
+}
+.chart .recharts-sector {
+  stroke: var(--bg-elevated);
+  stroke-width: 2px;
+  transition: opacity 0.2s;
+}
+.chart .recharts-wrapper,
+.chart svg {
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.chart .recharts-surface:focus {
+  outline: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
