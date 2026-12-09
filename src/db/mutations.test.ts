@@ -164,3 +164,22 @@ describe('mutations', () => {
     expect(await db.outbox.count()).toBe(n)
   })
 })
+
+describe('dados de exemplo', () => {
+  it('carrega e remove sem tocar nos dados reais', async () => {
+    const { loadSampleData, removeSampleData, hasSampleData } = await import('./sample')
+    const [real] = await createTransactions([draft])
+    const n = await loadSampleData()
+    expect(n).toBeGreaterThan(50)
+    expect(await hasSampleData()).toBe(true)
+    expect((await db.recurring.toArray()).length).toBeGreaterThan(3)
+    expect((await db.transactions.toArray()).some((t) => t.recurringId?.startsWith('demo-'))).toBe(true)
+    expect((await db.budgets.toArray()).filter((b) => !b.deleted).length).toBe(5)
+    await removeSampleData()
+    expect(await hasSampleData()).toBe(false)
+    const alive = (await db.transactions.toArray()).filter((t) => !t.deleted)
+    expect(alive.map((t) => t.id)).toEqual([real.id])
+    expect((await db.budgets.toArray()).filter((b) => !b.deleted)).toHaveLength(0)
+    expect((await db.recurring.toArray()).every((r) => r.deleted)).toBe(true)
+  })
+})

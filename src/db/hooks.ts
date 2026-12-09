@@ -30,20 +30,18 @@ export function useTransactions(range?: { start?: ISODate; end?: ISODate }): Tra
   )
 }
 
-export function useRecentTransactions(limit = 6): Transaction[] | undefined {
+/** Últimos lançamentos até hoje (parcelas futuras não entram). */
+export function useRecentTransactions(limit = 6, today: ISODate): Transaction[] | undefined {
   return useLiveQuery(async () => {
-    const out: Transaction[] = []
-    await db.transactions
-      .orderBy('date')
+    const list = await db.transactions
+      .where('date')
+      .belowOrEqual(today)
       .reverse()
-      .until(() => out.length >= limit * 3)
-      .each((t) => {
-        if (!t.deleted) out.push(t)
-      })
-    return out
-      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
-      .slice(0, limit)
-  }, [limit])
+      .filter((t) => !t.deleted)
+      .limit(limit * 4)
+      .toArray()
+    return list.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)).slice(0, limit)
+  }, [limit, today])
 }
 
 export function useBudgets(): Budget[] | undefined {
