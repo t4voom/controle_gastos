@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { createGasHarness, type GasHarness } from './gas-harness'
+import { pbkdf2Sync } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createGasHarness, TEST_SETUP_KEY, type GasHarness, type GasResponse } from './gas-harness'
 
-const TOKEN = 'segredo-de-teste-123'
+const OWNER = { name: 'Gustavo', email: 'gus@example.com', password: 'senha-do-dono-1' }
+const MEMBER = { name: 'Ana', email: 'ana@example.com', password: 'senha-da-ana-1' }
 
 const cat = (over: Record<string, unknown> = {}) => ({
   id: 'cat-transporte',
@@ -37,56 +39,315 @@ const tx = (over: Record<string, unknown> = {}) => ({
 })
 
 let gas: GasHarness
-const push = (changes: Record<string, unknown[]>, token = TOKEN) => gas.doPost({ token, action: 'push', changes })
-const pull = (since?: string) => gas.doGet({ token: TOKEN, action: 'pull', ...(since ? { since } : {}) })
+let session: string
+let ownerId: string
+const code = (r: GasResponse) => (r.error as { code: string } | undefined)?.code
+const post = (body: Record<string, unknown>) => gas.doPost(body)
+const push = (changes: Record<string, unknown[]>, s = session) => post({ session: s, action: 'push', changes })
+const pull = (since?: string, s = session) => post({ session: s, action: 'pull', ...(since ? { since } : {}) })
+const setupOwner = (over: Record<string, unknown> = {}) => post({ action: 'auth.setup', setupKey: TEST_SETUP_KEY, ...OWNER, ...over })
+const login = (email: string, password: string) => post({ action: 'auth.login', email, password })
+
+/** Dono cria convite e a pessoa aceita. Devolve a resposta do aceite. */
+function inviteMember(person = MEMBER) {
+  const invite = post({ session, action: 'people.invite' })
+  expect(invite.ok).toBe(true)
+  return post({ action: 'auth.accept', code: invite.code, ...person })
+}
 
 beforeEach(() => {
-  gas = createGasHarness({ token: TOKEN })
+  gas = createGasHarness()
+  const r = setupOwner()
+  expect(r.ok).toBe(true)
+  session = r.session as string
+  ownerId = (r.user as { id: string }).id
 })
 
-describe('Code.gs — segurança', () => {
-  it('sem TOKEN configurado responde NO_TOKEN_CONFIGURED', () => {
-    gas = createGasHarness({ token: null })
-    const r = gas.doGet({ action: 'ping', token: 'x' })
-    expect(r.ok).toBe(false)
-    expect((r.error as { code: string }).code).toBe('NO_TOKEN_CONFIGURED')
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('Code.gs — status e requisições', () => {
+  it('GET mostra só o status público, sem dados', () => {
+    const r = gas.doGet({ action: 'pull' })
+    expect(r).toMatchObject({ ok: true, app: 'controle-gastos', spreadsheetName: 'Meus Gastos', needsSetup: false, setupKeyReady: true })
+    expect(r.data).toBeUndefined()
+    expect(gas.ss.getSheetByName('Lancamentos')).toBeNull()
   })
 
-  it('token errado ou ausente responde UNAUTHORIZED', () => {
-    for (const r of [gas.doGet({ action: 'ping', token: 'errado' }), gas.doGet({ action: 'ping' }), push({}, 'errado')]) {
+  it('planilha nova: status pede a conta do dono', () => {
+    gas = createGasHarness()
+    expect(post({ action: 'status' })).toMatchObject({ ok: true, needsSetup: true, setupKeyReady: true })
+    gas = createGasHarness({ setupKey: null })
+    expect(post({ action: 'status' })).toMatchObject({ needsSetup: true, setupKeyReady: false })
+  })
+
+  it('sem sessão, sessão adulterada ou o antigo token respondem UNAUTHORIZED', () => {
+    const forged = session.replace(/\.[^.]+$/, '.assinaturaFalsa')
+    const otherUser = session.replace(ownerId, 'u000000000000')
+    for (const r of [
+      post({ action: 'pull' }),
+      post({ action: 'ping', session: 'qualquer' }),
+      post({ action: 'push', token: TEST_SETUP_KEY, changes: {} }),
+      pull(undefined, forged),
+      pull(undefined, otherUser),
+    ]) {
       expect(r.ok).toBe(false)
-      expect((r.error as { code: string }).code).toBe('UNAUTHORIZED')
+      expect(code(r)).toBe('UNAUTHORIZED')
     }
   })
 
   it('JSON inválido e ação desconhecida', () => {
-    expect((gas.doPost('isso não é json').error as { code: string }).code).toBe('BAD_REQUEST')
-    expect((gas.doPost({ token: TOKEN, action: 'xyz' }).error as { code: string }).code).toBe('BAD_REQUEST')
+    expect(code(gas.doPost('isso não é json'))).toBe('BAD_REQUEST')
+    expect(code(post({ session, action: 'xyz' }))).toBe('BAD_REQUEST')
+    expect(code(post({ action: 'constructor' }))).toBe('BAD_REQUEST')
+  })
+})
+
+describe('Code.gs — conta do dono', () => {
+  it('exige a chave de configuração (aceita minúsculas e sem traços)', () => {
+    gas = createGasHarness()
+    expect(code(setupOwner({ setupKey: 'errada' }))).toBe('BAD_SETUP_KEY')
+    const r = setupOwner({ setupKey: TEST_SETUP_KEY.toLowerCase().replace(/-/g, ' ') })
+    expect(r.ok).toBe(true)
+    expect(r.user).toEqual({ id: expect.stringMatching(/^u[0-9a-f]{12}$/), name: 'Gustavo', email: 'gus@example.com', role: 'owner' })
+    expect(r.people).toEqual([{ id: (r.user as { id: string }).id, name: 'Gustavo', role: 'owner', removed: false, email: 'gus@example.com' }])
+  })
+
+  it('sem chave gerada pede para rodar setup; só um dono por planilha', () => {
+    gas = createGasHarness({ setupKey: null })
+    expect(code(setupOwner())).toBe('NO_SETUP_KEY')
+    gas = createGasHarness()
+    setupOwner()
+    expect(code(setupOwner({ email: 'outro@example.com' }))).toBe('ALREADY_SETUP')
+  })
+
+  it('valida nome, e-mail e senha', () => {
+    gas = createGasHarness()
+    expect(code(setupOwner({ password: 'curta' }))).toBe('WEAK_PASSWORD')
+    expect(code(setupOwner({ email: 'sem-arroba' }))).toBe('BAD_REQUEST')
+    expect(code(setupOwner({ name: '   ' }))).toBe('BAD_REQUEST')
+  })
+
+  it('erra a chave 10 vezes → bloqueia por um tempo', () => {
+    gas = createGasHarness()
+    for (let i = 0; i < 10; i++) expect(code(setupOwner({ setupKey: 'x' }))).toBe('BAD_SETUP_KEY')
+    expect(code(setupOwner())).toBe('TOO_MANY_ATTEMPTS')
+  })
+
+  it('senha guardada só como PBKDF2 com sal (nada em texto puro)', () => {
+    const users = JSON.parse(gas.properties.get('CONTAS')!) as Record<string, { salt: string; hash: string; iter: number }>
+    const user = users[ownerId]
+    expect(user.hash).toBe(pbkdf2Sync(OWNER.password, user.salt, user.iter, 32, 'sha256').toString('base64'))
+    expect(user.salt).toHaveLength(24)
+    const everything = [...gas.properties.values()].join('\n')
+    expect(everything).not.toContain(OWNER.password)
+  })
+
+  it('setup() mostra a chave; sem chave, gera uma nova', () => {
+    gas.run('setup')
+    expect(gas.logs.join('\n')).toContain(`Chave de configuração: ${TEST_SETUP_KEY}`)
+    gas = createGasHarness({ setupKey: null })
+    gas.run('setup')
+    const key = gas.properties.get('CHAVE_CONFIGURACAO')!
+    expect(key).toMatch(/^([A-HJ-NP-Z2-9]{4}-){4}[A-HJ-NP-Z2-9]{4}$/)
+    expect(gas.logs.join('\n')).toContain(key)
+    gas.run('setup')
+    expect(gas.properties.get('CHAVE_CONFIGURACAO')).toBe(key)
+  })
+})
+
+describe('Code.gs — entrar e sessões', () => {
+  it('entra com e-mail (sem diferenciar maiúsculas) e senha', () => {
+    const r = login('  GUS@Example.com ', OWNER.password)
+    expect(r.ok).toBe(true)
+    expect(pull(undefined, r.session as string).ok).toBe(true)
+  })
+
+  it('senha errada e e-mail desconhecido dão a mesma resposta', () => {
+    expect(code(login(OWNER.email, 'senha-errada'))).toBe('BAD_LOGIN')
+    expect(code(login('ninguem@example.com', 'senha-errada'))).toBe('BAD_LOGIN')
+  })
+
+  it('5 senhas erradas → bloqueia aquele e-mail por 15 minutos', () => {
+    for (let i = 0; i < 5; i++) login(OWNER.email, 'errada-' + i)
+    expect(code(login(OWNER.email, OWNER.password))).toBe('TOO_MANY_ATTEMPTS')
+  })
+
+  it('planilha sem dono: entrar avisa que falta configurar', () => {
+    gas = createGasHarness()
+    expect(code(login(OWNER.email, OWNER.password))).toBe('NOT_SETUP')
+  })
+
+  it('sessão é renovada depois de 30 dias e expira depois de um ano', () => {
+    expect(post({ session, action: 'ping' }).session).toBeUndefined()
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + 31 * 86400000)
+    const renewed = post({ session, action: 'ping' })
+    expect(renewed.ok).toBe(true)
+    expect(typeof renewed.session).toBe('string')
+    expect(renewed.session).not.toBe(session)
+    vi.spyOn(Date, 'now').mockReturnValue(now + 366 * 86400000)
+    expect(code(post({ session, action: 'ping' }))).toBe('UNAUTHORIZED')
+    expect(post({ session: renewed.session, action: 'ping' }).ok).toBe(true)
+  })
+
+  it('trocar a senha derruba as outras sessões e devolve uma nova', () => {
+    const other = login(OWNER.email, OWNER.password).session as string
+    expect(code(post({ session, action: 'auth.changePassword', current: 'errada', password: 'nova-senha-123' }))).toBe('BAD_LOGIN')
+    const r = post({ session, action: 'auth.changePassword', current: OWNER.password, password: 'nova-senha-123' })
+    expect(r.ok).toBe(true)
+    expect(code(pull(undefined, other))).toBe('UNAUTHORIZED')
+    expect(code(pull(undefined, session))).toBe('UNAUTHORIZED')
+    expect(pull(undefined, r.session as string).ok).toBe(true)
+    expect(login(OWNER.email, 'nova-senha-123').ok).toBe(true)
+  })
+
+  it('esqueci a senha: a chave de configuração redefine', () => {
+    expect(code(post({ action: 'auth.recover', setupKey: 'x', email: OWNER.email, password: 'outra-senha-1' }))).toBe('BAD_SETUP_KEY')
+    expect(code(post({ action: 'auth.recover', setupKey: TEST_SETUP_KEY, email: 'x@y.com', password: 'outra-senha-1' }))).toBe('NO_ACCOUNT')
+    const r = post({ action: 'auth.recover', setupKey: TEST_SETUP_KEY, email: OWNER.email, password: 'outra-senha-1' })
+    expect(r.ok).toBe(true)
+    expect(code(pull())).toBe('UNAUTHORIZED')
+    expect(login(OWNER.email, 'outra-senha-1').ok).toBe(true)
+  })
+
+  it('auth.me devolve a pessoa e a lista de pessoas', () => {
+    const r = post({ session, action: 'auth.me' })
+    expect(r.user).toMatchObject({ id: ownerId, role: 'owner' })
+    expect(r.people).toHaveLength(1)
+  })
+})
+
+describe('Code.gs — convites e pessoas', () => {
+  it('convite: mostra quem convidou, cria a conta e vale uma vez só', () => {
+    const invite = post({ session, action: 'people.invite' })
+    expect(invite.code).toMatch(/^[A-HJ-NP-Z2-9]{32}$/)
+    expect(post({ action: 'auth.inviteInfo', code: invite.code })).toMatchObject({ ok: true, kind: 'invite', invitedBy: 'Gustavo', spreadsheetName: 'Meus Gastos' })
+    const r = post({ action: 'auth.accept', code: invite.code, ...MEMBER })
+    expect(r.ok).toBe(true)
+    expect(r.user).toMatchObject({ name: 'Ana', role: 'member' })
+    expect(pull(undefined, r.session as string).ok).toBe(true)
+    expect(code(post({ action: 'auth.accept', code: invite.code, ...MEMBER, email: 'b@example.com' }))).toBe('INVITE_INVALID')
+    expect(code(post({ action: 'auth.inviteInfo', code: 'INEXISTENTE' }))).toBe('INVITE_INVALID')
+  })
+
+  it('o código não fica guardado, só o hash', () => {
+    const invite = post({ session, action: 'people.invite' })
+    expect(gas.properties.get('CONVITES')).not.toContain(invite.code as string)
+  })
+
+  it('convite vence em 7 dias', () => {
+    const invite = post({ session, action: 'people.invite' })
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 8 * 86400000)
+    expect(code(post({ action: 'auth.accept', code: invite.code, ...MEMBER }))).toBe('INVITE_INVALID')
+  })
+
+  it('e-mail que já tem conta não usa convite; só o dono convida', () => {
+    const invite = post({ session, action: 'people.invite' })
+    expect(code(post({ action: 'auth.accept', code: invite.code, ...MEMBER, email: OWNER.email }))).toBe('EMAIL_TAKEN')
+    const member = inviteMember()
+    expect(code(post({ session: member.session, action: 'people.invite' }))).toBe('FORBIDDEN')
+    expect(code(post({ session: member.session, action: 'people.remove', userId: ownerId }))).toBe('FORBIDDEN')
+  })
+
+  it('lista de pessoas: e-mails e convites pendentes só para o dono', () => {
+    const member = inviteMember()
+    const pending = post({ session, action: 'people.invite' })
+    const forOwner = post({ session, action: 'people.list' })
+    expect((forOwner.people as { name: string; email?: string }[]).map((p) => [p.name, p.email])).toEqual([
+      ['Gustavo', OWNER.email],
+      ['Ana', MEMBER.email],
+    ])
+    expect(forOwner.invites).toHaveLength(1)
+    const forMember = post({ session: member.session, action: 'people.list' })
+    expect((forMember.people as { email?: string }[])[0].email).toBeUndefined()
+    expect(forMember.invites).toBeUndefined()
+    const id = (pending.invites as { id: string }[])[0].id
+    expect(post({ session, action: 'people.cancelInvite', id }).invites).toHaveLength(0)
+  })
+
+  it('remover a pessoa derruba a sessão dela; convidar de novo reativa a mesma conta', () => {
+    const member = inviteMember()
+    const memberId = (member.user as { id: string }).id
+    const r = post({ session, action: 'people.remove', userId: memberId })
+    expect(r.ok).toBe(true)
+    expect((r.people as { id: string; removed: boolean }[]).find((p) => p.id === memberId)?.removed).toBe(true)
+    expect(code(pull(undefined, member.session as string))).toBe('UNAUTHORIZED')
+    expect(code(login(MEMBER.email, MEMBER.password))).toBe('BAD_LOGIN')
+    expect(code(post({ session, action: 'people.remove', userId: ownerId }))).toBe('BAD_REQUEST')
+    const again = inviteMember({ ...MEMBER, name: 'Ana Clara' })
+    expect(again.user).toMatchObject({ id: memberId, name: 'Ana Clara' })
+  })
+
+  it('link para redefinir a senha de outra pessoa', () => {
+    const member = inviteMember()
+    const memberId = (member.user as { id: string }).id
+    const link = post({ session, action: 'people.resetLink', userId: memberId })
+    expect(post({ action: 'auth.inviteInfo', code: link.code })).toMatchObject({ kind: 'reset', name: 'Ana', email: MEMBER.email })
+    const r = post({ action: 'auth.accept', code: link.code, password: 'senha-nova-ana' })
+    expect(r.user).toMatchObject({ id: memberId })
+    expect(code(pull(undefined, member.session as string))).toBe('UNAUTHORIZED')
+    expect(login(MEMBER.email, 'senha-nova-ana').ok).toBe(true)
+    expect(code(post({ session, action: 'people.resetLink', userId: ownerId }))).toBe('BAD_REQUEST')
+  })
+})
+
+describe('Code.gs — quem lançou', () => {
+  it('o servidor marca o autor e a planilha mostra o nome', () => {
+    const member = inviteMember()
+    const memberId = (member.user as { id: string }).id
+    push({ categories: [cat()], transactions: [tx()] })
+    push({ transactions: [tx({ id: 't-2', description: 'Mercado' })] }, member.session as string)
+    const rows = gas.ss.getSheetByName('Lancamentos')!.rowsAsObjects()
+    expect(rows.map((r) => [r['Descrição'], r.Quem, r.autorId])).toEqual([
+      ['Gasolina', 'Gustavo', ownerId],
+      ['Mercado', 'Ana', memberId],
+    ])
+    const data = pull().data as { transactions: { id: string; authorId: string }[] }
+    expect(data.transactions.find((t) => t.id === 't-2')?.authorId).toBe(memberId)
+    expect((pull().people as unknown[]).length).toBe(2)
+  })
+
+  it('editar o lançamento de outra pessoa mantém o autor original', () => {
+    const member = inviteMember()
+    const memberId = (member.user as { id: string }).id
+    push({ transactions: [tx()] }, member.session as string)
+    push({ transactions: [tx({ amountCents: 9999, updatedAt: '2026-12-06T00:00:00.000Z' })] })
+    expect(gas.ss.getSheetByName('Lancamentos')!.rowsAsObjects()[0]).toMatchObject({ Quem: 'Ana', autorId: memberId, Valor: 99.99 })
+  })
+
+  it('linha digitada na planilha é do dono; trocar o nome em "Quem" troca o autor', () => {
+    const member = inviteMember()
+    const memberId = (member.user as { id: string }).id
+    push({ categories: [cat()], transactions: [tx()] })
+    gas.userAppendRow('Lancamentos', { Data: '07/12/2026', 'Descrição': 'Pão', Valor: '8' })
+    let list = (pull().data as { transactions: { description: string; authorId: string }[] }).transactions
+    expect(list.find((t) => t.description === 'Pão')?.authorId).toBe(ownerId)
+    gas.userEdit('Lancamentos', 2, 'Quem', 'ana')
+    list = (pull().data as { transactions: { description: string; authorId: string }[] }).transactions
+    expect(list.find((t) => t.description === 'Gasolina')?.authorId).toBe(memberId)
   })
 })
 
 describe('Code.gs — criação das abas', () => {
   it('ping cria as 5 abas com cabeçalhos, pt-BR e remove a aba padrão vazia', () => {
-    const r = gas.doGet({ action: 'ping', token: TOKEN })
+    const r = post({ session, action: 'ping' })
     expect(r.ok).toBe(true)
     expect(r.spreadsheetName).toBe('Meus Gastos')
+    expect(r.user).toMatchObject({ id: ownerId, name: 'Gustavo' })
     expect(gas.ss.sheets.map((s) => s.name).sort()).toEqual(['Categorias', 'Config', 'Fixos', 'Lancamentos', 'Orcamentos'])
     expect(gas.ss.locale).toBe('pt_BR')
     const lanc = gas.ss.getSheetByName('Lancamentos')!
     expect(lanc.headers()).toEqual([
-      'Data', 'Descrição', 'Valor', 'Tipo', 'Categoria', 'Pagamento', 'Parcela', 'Observação',
-      'id', 'categoriaId', 'grupoParcelas', 'fixoId', 'createdAt', 'updatedAt', 'syncedAt', 'deleted',
+      'Data', 'Descrição', 'Valor', 'Tipo', 'Categoria', 'Pagamento', 'Parcela', 'Observação', 'Quem',
+      'id', 'categoriaId', 'grupoParcelas', 'fixoId', 'autorId', 'createdAt', 'updatedAt', 'syncedAt', 'deleted',
     ])
     expect(lanc.frozenRows).toBe(1)
     expect(lanc.formats.get('2,1')).toBe('dd/mm/yyyy')
     expect(lanc.formats.get('2,3')).toBe('"R$" #,##0.00')
     expect(lanc.formats.get('2,7')).toBe('@')
     expect(lanc.conditionalRules).toHaveLength(1)
-  })
-
-  it('setup() roda pelo editor e avisa sobre o token', () => {
-    gas.run('setup')
-    expect(gas.logs.join('\n')).toContain('Token configurado')
   })
 
   it('recria coluna que falta sem perder dados (e aceita colunas reordenadas)', () => {
@@ -135,7 +396,7 @@ describe('Code.gs — push e pull', () => {
   it('ida e volta preserva todos os campos', () => {
     const records = {
       categories: [cat()],
-      transactions: [tx({ note: 'posto da esquina', recurringId: 'r-1' })],
+      transactions: [tx({ note: 'posto da esquina', recurringId: 'r-1', authorId: ownerId })],
       budgets: [{ id: 'budget-cat-transporte', categoryId: 'cat-transporte', amountCents: 50000, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', deleted: false }],
       recurring: [
         { id: 'r-1', description: 'Aluguel', amountCents: 150000, type: 'expense', categoryId: 'cat-transporte', payment: 'boleto', dayOfMonth: 5, startMonth: '2026-10', endMonth: null, active: true, createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z', deleted: false },
@@ -187,7 +448,8 @@ describe('Code.gs — push e pull', () => {
     expect((pull(since).data as { transactions: unknown[] }).transactions).toHaveLength(0)
     // garante serverTime posterior
     const later = new Date(Date.parse(since) + 5).toISOString()
-    gas.ss.getSheetByName('Lancamentos')!.write(2, 15, later)
+    const sheet = gas.ss.getSheetByName('Lancamentos')!
+    sheet.write(2, sheet.columnOf('syncedAt'), later)
     expect((pull(since).data as { transactions: unknown[] }).transactions).toHaveLength(1)
   })
 
@@ -214,7 +476,7 @@ describe('Code.gs — push e pull', () => {
   })
 
   it('cresce a planilha quando passa do limite de linhas', () => {
-    gas.doGet({ action: 'ping', token: TOKEN })
+    post({ session, action: 'ping' })
     gas.ss.getSheetByName('Lancamentos')!.maxRows = 5
     const many = Array.from({ length: 12 }, (_, i) => tx({ id: `t-${i}` }))
     expect(push({ transactions: many }).ok).toBe(true)

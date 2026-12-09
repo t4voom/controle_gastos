@@ -15,6 +15,15 @@ export function parseMonthParam(raw: string | null, today: string): MonthKey {
 export function useMonthParam(today: string): [MonthKey, (month: MonthKey) => void] {
   const [params, setParams] = useSearchParams()
   const month = parseMonthParam(params.get('mes'), today)
-  const setMonth = (m: MonthKey) => setParams(m === monthKey(today) ? {} : { mes: m }, { replace: true })
+  const setMonth = (m: MonthKey) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (m === monthKey(today)) next.delete('mes')
+        else next.set('mes', m)
+        return next
+      },
+      { replace: true },
+    )
   return [month, setMonth]
 }

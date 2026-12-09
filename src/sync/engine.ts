@@ -10,17 +10,19 @@
  *   • quando a internet volta e quando o app volta a ficar visível;
  *   • no botão "Sincronizar agora".
  */
-import { generateDueRecurring, queueEverything } from '@/db/mutations'
+import { claimUnownedTransactions, generateDueRecurring, queueEverything } from '@/db/mutations'
 import { db, getMeta, setMeta, type OutboxEntry } from '@/db/schema'
 import { TABLES, type TableName } from '@/domain/types'
 import { todayISO } from '@/lib/dates'
 import { localChanges } from '@/lib/events'
 import { pull, push, SyncError, type ChangeSet, type SyncErrorCode } from './api'
-import { configChanges, loadConfig, type SheetsConfig } from './config'
+import { configChanges, dropSession, isSignedIn, loadConfig, type SheetsConfig } from './config'
 import { applyRemote } from './merge'
+import { savePeople } from './people'
 import { sanitizeRecords } from './sanitize'
 
-export type SyncPhase = 'unconfigured' | 'idle' | 'syncing' | 'offline' | 'error'
+/** `signedOut`: há planilha, mas a pessoa precisa entrar (saiu ou a sessão expirou). */
+export type SyncPhase = 'unconfigured' | 'signedOut' | 'idle' | 'syncing' | 'offline' | 'error'
 
 export interface SyncState {
   phase: SyncPhase
@@ -99,6 +101,11 @@ export function syncNow(opts: SyncOptions = {}): Promise<SyncReport> {
     setState({ phase: 'unconfigured', error: null })
     return Promise.resolve({ ok: true, pushed: 0, pulled: 0 })
   }
+  if (!isSignedIn(config)) {
+    // Mantém o aviso de sessão expirada, se foi isso que aconteceu.
+    setState({ phase: 'signedOut', error: state.error?.code === 'UNAUTHORIZED' ? state.error : null })
+    return Promise.resolve({ ok: true, pushed: 0, pulled: 0 })
+  }
   if (running) {
     pendingRerun = { pull: (pendingRerun?.pull ?? false) || wantPull }
     return running
@@ -129,6 +136,12 @@ async function runSync(config: SheetsConfig, wantPull: boolean): Promise<SyncRep
     return { ok: true, pushed, pulled }
   } catch (err) {
     const error = err instanceof SyncError ? err : new SyncError('SERVER', err instanceof Error ? err.message : String(err))
+    if (error.code === 'UNAUTHORIZED') {
+      // Sessão recusada: os dados continuam no aparelho; falta só entrar de novo.
+      setState({ phase: 'signedOut', error: { code: error.code, message: error.message } })
+      dropSession()
+      return { ok: false, pushed, pulled, error }
+    }
     setState({ phase: error.code === 'OFFLINE' ? 'offline' : 'error', error: { code: error.code, message: error.message } })
     if (error.code === 'BUSY') scheduleSync({ pull: wantPull }, 5_000)
     return { ok: false, pushed, pulled, error }
@@ -144,6 +157,7 @@ async function ensureTarget(config: SheetsConfig) {
   const url = config.url.trim()
   if (target === url) return
   await setMeta(CURSOR_KEY, null)
+  if (config.user) await claimUnownedTransactions(config.user.id)
   await queueEverything()
   await setMeta(TARGET_KEY, url)
 }
@@ -187,6 +201,7 @@ async function pullAll(config: SheetsConfig): Promise<number> {
   const cursor = await getMeta<string | null>(CURSOR_KEY)
   const since = cursor ? new Date(Date.parse(cursor) - CURSOR_OVERLAP_MS).toISOString() : undefined
   const result = await pull(config, since)
+  if (result.people) savePeople(result.people)
   let applied = 0
   for (const table of TABLES) {
     const records = sanitizeRecords(table, result.data?.[table])
@@ -220,7 +235,7 @@ export function startAutoSync(): () => void {
   const offConfig = configChanges.on(() => void syncNow())
   const onOnline = () => void syncNow()
   const onOffline = () => {
-    if (loadConfig()) setState({ phase: 'offline' })
+    if (isSignedIn(loadConfig())) setState({ phase: 'offline' })
   }
   const onVisible = () => {
     if (document.visibilityState === 'visible' && Date.now() - lastAttemptAt > 30_000) void syncNow()

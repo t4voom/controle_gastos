@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { PersonPicker } from '@/components/app/person-picker'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Input } from '@/components/ui/input'
@@ -6,6 +7,8 @@ import { Segmented } from '@/components/ui/segmented'
 import { Sheet } from '@/components/ui/sheet'
 import { PAYMENT_LABELS, PAYMENT_METHODS, type Category, type ISODate, type Transaction } from '@/domain/types'
 import { addMonthKey, monthKey } from '@/lib/dates'
+import { isShared, usePeople } from '@/sync/people'
+import { useSheetsConfig } from '@/sync/useConfig'
 import { applyFilters, defaultFilters, periodLabel, type TxFilters } from './filters'
 
 interface FiltersSheetProps {
@@ -36,6 +39,9 @@ function periodOption(f: TxFilters, today: ISODate): PeriodOption {
  */
 export function FiltersSheet({ open, onClose, filters, onApply, transactions, categories, categoryMap, today }: FiltersSheetProps) {
   const [draft, setDraft] = useState(filters)
+  const people = usePeople()
+  const meId = useSheetsConfig()?.user?.id ?? ''
+  const shared = isShared(people) && !!meId
   const set = (patch: Partial<TxFilters>) => setDraft((d) => ({ ...d, ...patch }))
   const count = useMemo(() => applyFilters(transactions, draft, categoryMap, today).length, [transactions, draft, categoryMap, today])
   const option = periodOption(draft, today)
@@ -117,6 +123,13 @@ export function FiltersSheet({ open, onClose, filters, onApply, transactions, ca
             ]}
           />
         </section>
+
+        {shared && (
+          <section>
+            <h3 className="mb-2.5 text-small font-medium text-fg-muted">Quem lançou</h3>
+            <PersonPicker people={people} meId={meId} value={draft.person} onChange={(person) => set({ person })} />
+          </section>
+        )}
 
         <section>
           <div className="mb-2.5 flex items-center justify-between">

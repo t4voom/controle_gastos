@@ -66,6 +66,7 @@ function transaction(raw: Raw): Transaction | null {
     groupId: nullableStr(raw.groupId),
     recurringId: nullableStr(raw.recurringId),
     note: str(raw.note),
+    authorId: str(raw.authorId).trim(),
   }
 }
 

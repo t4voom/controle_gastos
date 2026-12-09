@@ -10,6 +10,7 @@ import { dueRecurringTransactions } from '@/domain/recurring'
 import type { Budget, Category, Recurring, Setting, TableName, TableRecordMap, Transaction } from '@/domain/types'
 import { localChanges } from '@/lib/events'
 import { monotonicMs, nowISO, uuid } from '@/lib/id'
+import { currentUserId } from '@/sync/config'
 import { db, outboxKey } from './schema'
 
 type RecordOf<T extends TableName> = TableRecordMap[T]
@@ -43,7 +44,8 @@ async function patchRecords<T extends TableName>(
 /* ── Lançamentos ─────────────────────────────────────────── */
 
 export async function createTransactions(drafts: TransactionDraft[]): Promise<Transaction[]> {
-  const records = drafts.map((d) => stampNew<TransactionDraft>(d) as Transaction)
+  const author = currentUserId()
+  const records = drafts.map((d) => stampNew<TransactionDraft>(author && !d.authorId ? { ...d, authorId: author } : d) as Transaction)
   await putAndQueue('transactions', records)
   return records
 }
@@ -209,6 +211,15 @@ export async function wipeLocalData(): Promise<void> {
     ])
   })
   await ensureDefaultCategories()
+}
+
+/**
+ * Lançamentos feitos antes de entrar numa conta passam a ser de quem entrou
+ * (sem mudar `updatedAt`: é só o carimbo de autoria).
+ */
+export async function claimUnownedTransactions(userId: string): Promise<number> {
+  if (!userId) return 0
+  return db.transactions.filter((t) => !t.authorId).modify({ authorId: userId })
 }
 
 /** Coloca TODOS os registros locais na fila (útil para repovoar uma planilha nova). */

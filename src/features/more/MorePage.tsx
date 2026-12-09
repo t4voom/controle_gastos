@@ -27,7 +27,7 @@ export default function MorePage() {
             hint={recurring ? (active ? `${active} ativos · ${formatBRL(sums?.expense ?? 0, { hideZeroCents: true })}/mês em gastos` : 'Aluguel, assinaturas, salário…') : ' '}
           />
           <SettingsRow to="/categorias" icon={<Tags />} label="Categorias" hint={categories ? `${categories.length} categorias e palavras-chave` : ' '} />
-          <SettingsRow to="/config" icon={<Settings />} label="Configurações" hint="Google Sheets, tema, exportar CSV" />
+          <SettingsRow to="/config" icon={<Settings />} label="Configurações" hint="Planilha, conta, pessoas, tema e CSV" />
         </Card>
       </motion.div>
     </>

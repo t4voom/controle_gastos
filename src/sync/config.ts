@@ -1,25 +1,47 @@
 /**
- * Configuração da conexão com o Google Sheets. Fica SÓ neste aparelho
- * (localStorage) — nunca vai para o repositório nem para a planilha.
+ * Conexão com a planilha: URL do Web App + sessão da pessoa que entrou.
+ * Fica SÓ neste aparelho (localStorage) — nunca vai para o repositório nem
+ * para a planilha. A senha não é guardada: só a sessão assinada pelo script.
  */
 import { createEmitter } from '@/lib/events'
 
+export type Role = 'owner' | 'member'
+
+export interface SessionUser {
+  id: string
+  name: string
+  email: string
+  role: Role
+}
+
 export interface SheetsConfig {
   url: string
-  token: string
+  /** Sessão emitida pelo Apps Script. Vazia = precisa entrar de novo. */
+  session: string
+  /** Última pessoa que entrou neste aparelho (mantida ao sair, para preencher o e-mail). */
+  user: SessionUser | null
 }
 
 const STORAGE_KEY = 'cg.sheets'
 
 export const configChanges = createEmitter<SheetsConfig | null>()
 
+function isUser(v: unknown): v is SessionUser {
+  const u = v as SessionUser
+  return !!u && typeof u.id === 'string' && typeof u.name === 'string' && typeof u.email === 'string' && (u.role === 'owner' || u.role === 'member')
+}
+
 export function loadConfig(): SheetsConfig | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<SheetsConfig>
-    if (typeof parsed.url === 'string' && typeof parsed.token === 'string' && parsed.url && parsed.token) {
-      return { url: parsed.url, token: parsed.token }
+    if (typeof parsed.url !== 'string' || !parsed.url) return null
+    // Formato antigo ({url, token}): continua com a URL, mas precisa entrar.
+    return {
+      url: parsed.url,
+      session: typeof parsed.session === 'string' ? parsed.session : '',
+      user: isUser(parsed.user) ? parsed.user : null,
     }
   } catch {
     // localStorage indisponível ou JSON corrompido
@@ -27,13 +49,41 @@ export function loadConfig(): SheetsConfig | null {
   return null
 }
 
-export function saveConfig(config: SheetsConfig | null): void {
-  if (config) localStorage.setItem(STORAGE_KEY, JSON.stringify({ url: config.url.trim(), token: config.token.trim() }))
+function write(config: SheetsConfig | null) {
+  if (config) localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...config, url: config.url.trim() }))
   else localStorage.removeItem(STORAGE_KEY)
+}
+
+export function saveConfig(config: SheetsConfig | null): void {
+  write(config)
   configChanges.emit(config)
 }
 
+/** Conectado e com sessão (pode sincronizar). */
+export function isSignedIn(config: SheetsConfig | null): config is SheetsConfig & { user: SessionUser } {
+  return !!config && !!config.session && !!config.user
+}
+
+/** Id de quem usa este aparelho (vazio sem conta). Vale mesmo com a sessão expirada. */
+export function currentUserId(): string {
+  return loadConfig()?.user?.id ?? ''
+}
+
+/** O script renovou a sessão: guarda sem disparar nova sincronização. */
+export function renewSession(session: string): void {
+  const config = loadConfig()
+  if (config && config.session && config.session !== session) write({ ...config, session })
+}
+
+/** Sessão recusada (expirou, senha trocada, acesso removido): mantém dados e URL. */
+export function dropSession(): void {
+  const config = loadConfig()
+  if (config?.session) saveConfig({ ...config, session: '' })
+}
+
 export type UrlProblem = 'empty' | 'dev' | 'format' | null
+
+const WEB_APP_RE = /https:\/\/script\.google\.com\/(?:a\/macros\/[^/\s]+|macros)\/s\/[\w-]+\/(?:exec|dev)/
 
 /** Confere se a URL é de um Web App publicado (termina em /exec). */
 export function checkWebAppUrl(url: string): UrlProblem {
@@ -44,16 +94,28 @@ export function checkWebAppUrl(url: string): UrlProblem {
   return null
 }
 
+/**
+ * Aceita a URL do Web App ou um link do app que a contenha (convite ou
+ * "link para entrar"): devolve só a URL do Web App.
+ */
+export function extractWebAppUrl(input: string): string {
+  const text = input.trim()
+  let decoded = text
+  try {
+    decoded = decodeURIComponent(text)
+  } catch {
+    /* texto com % solto: usa como está */
+  }
+  return decoded.match(WEB_APP_RE)?.[0] ?? text
+}
+
 export const URL_PROBLEM_MESSAGES: Record<Exclude<UrlProblem, null>, string> = {
   empty: 'Cole a URL do Web App.',
   dev: 'Essa é a URL de teste (/dev). Use a URL da implantação, que termina em /exec.',
   format: 'A URL deve começar com https://script.google.com/macros/s/ e terminar com /exec.',
 }
 
-/** Gera um token aleatório forte (para colar nas Propriedades do Script). */
-export function generateToken(length = 40): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
-  const bytes = new Uint8Array(length)
-  crypto.getRandomValues(bytes)
-  return [...bytes].map((b) => alphabet[b % alphabet.length]).join('')
+/** Link do app que já abre a tela certa com a URL da planilha preenchida. */
+export function appLink(route: 'entrar' | 'convite', params: Record<string, string>, base = `${location.origin}${location.pathname}`): string {
+  return `${base}#/${route}?${new URLSearchParams(params).toString()}`
 }

@@ -10,7 +10,7 @@ import { wipeLocalData } from '@/db/mutations'
 import { hasSampleData, loadSampleData, removeSampleData } from '@/db/sample'
 import { shareOrDownload, transactionsToCSV } from '@/lib/csv'
 import { todayISO } from '@/lib/dates'
-import { loadConfig } from '@/sync/config'
+import { isSignedIn, loadConfig } from '@/sync/config'
 import { syncNow } from '@/sync/engine'
 
 /** Exportar CSV, dados de exemplo e limpar o aparelho. */
@@ -21,7 +21,7 @@ export function DataSection() {
   const sample = useLiveQuery(() => hasSampleData(), [])
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<'wipe' | 'sample' | null>(null)
-  const connected = !!loadConfig()
+  const connected = isSignedIn(loadConfig())
 
   const exportCSV = async () => {
     if (!txs || !categories) return

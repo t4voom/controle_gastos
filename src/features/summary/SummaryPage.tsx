@@ -1,9 +1,10 @@
 import { motion } from 'framer-motion'
 import { ArrowDownLeft, CalendarRange, PiggyBank, TrendingDown, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { MonthSwitcher } from '@/components/app/month-switcher'
 import { PageHeader } from '@/components/app/page-header'
+import { PersonPicker } from '@/components/app/person-picker'
 import { PullToRefresh } from '@/components/app/pull-to-refresh'
 import { TransactionItem } from '@/components/app/transaction-item'
 import { Card, CardTitle, Eyebrow } from '@/components/ui/card'
@@ -32,6 +33,8 @@ import { addMonthKey, capitalize, monthKey, monthLabel, monthRange, todayISO } f
 import { formatBRL, formatPercent } from '@/lib/format'
 import { useMonthParam } from '@/lib/use-month-param'
 import { syncNow } from '@/sync/engine'
+import { firstName, isShared, usePeople } from '@/sync/people'
+import { useSheetsConfig } from '@/sync/useConfig'
 import { spring } from '@/styles/motion'
 import { useTransactionEditor } from '../transactions/TransactionEditor'
 import { defaultFilters, filtersToParams } from '../transactions/filters'
@@ -54,13 +57,33 @@ export default function SummaryPage() {
   const categoryMap = useCategoryMap()
   const { openEdit, deleteWithUndo } = useTransactionEditor()
 
+  // Planilha compartilhada: "Todos · Eu · Ana" (em ?quem=).
+  const [params, setParams] = useSearchParams()
+  const people = usePeople()
+  const meId = useSheetsConfig()?.user?.id ?? ''
+  const shared = isShared(people) && !!meId
+  const person = shared ? params.get('quem') || null : null
+  const personName = person ? (person === meId ? 'você' : firstName(people.find((p) => p.id === person)?.name ?? '')) : ''
+  const setPerson = (id: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (id) next.set('quem', id)
+        else next.delete('quem')
+        return next
+      },
+      { replace: true },
+    )
+  const scoped = useMemo(() => (txs && person ? txs.filter((t) => t.authorId === person) : txs), [txs, person])
+
   const isCurrent = month === monthKey(today)
   const isFuture = month > monthKey(today)
   const monthName = monthLabel(month, { withYear: false })
   const prevName = monthLabel(prevMonth, { withYear: false })
 
   const data = useMemo(() => {
-    if (!txs || !recurring) return undefined
+    if (!scoped || !recurring) return undefined
+    const txs = scoped
     const current = monthTransactions(txs, month)
     const t = totals(current)
     const all = expensesByCategory(current)
@@ -78,14 +101,15 @@ export default function SummaryPage() {
       days: expensesByDay(current, start, end),
       average: dailyAverage(spentSoFar, month, today),
       elapsed: elapsedDays(month, today),
-      projection: projectMonthExpense(txs, recurring, month, today),
+      // Fixos não têm dono: na visão de uma pessoa, a projeção usa só os lançamentos dela.
+      projection: projectMonthExpense(txs, person ? [] : recurring, month, today),
       comparison: compareWithPreviousMonth(txs, month, today),
       top: topExpenses(current, 5),
     }
-  }, [txs, recurring, month, today])
+  }, [scoped, recurring, month, today, person])
 
   const openCategory = (categoryId: string) =>
-    navigate({ pathname: '/lancamentos', search: filtersToParams({ ...defaultFilters(today), month, categories: [categoryId] }, today).toString() })
+    navigate({ pathname: '/lancamentos', search: filtersToParams({ ...defaultFilters(today), month, categories: [categoryId], person }, today).toString() })
 
   const loading = !data || !categoryMap
   const resolve = (id: string) => resolveCategory(categoryMap ?? new Map(), id)
@@ -94,12 +118,20 @@ export default function SummaryPage() {
     <PullToRefresh onRefresh={() => syncNow()}>
       <PageHeader title="Resumo" />
       <MonthSwitcher month={month} onChange={setMonth} className="mb-4" />
+      {shared && (
+        <div className="mb-4 flex justify-center">
+          <PersonPicker people={people} meId={meId} value={person} onChange={setPerson} />
+        </div>
+      )}
 
       <motion.div key={month} initial="initial" animate="animate" transition={{ staggerChildren: 0.05 }} className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2 md:gap-4">
         {/* Total gasto + comparação */}
         <motion.div variants={item}>
           <Card className="hero-surface relative h-full overflow-hidden border-line-strong p-6">
-            <Eyebrow>{isFuture ? 'Já agendado em' : 'Gastos em'} {monthName}</Eyebrow>
+            <Eyebrow>
+              {isFuture ? 'Já agendado em' : 'Gastos em'} {monthName}
+              {personName && ` · ${personName}`}
+            </Eyebrow>
             <div className="mt-3 min-h-12">
               {loading ? <Skeleton className="h-11 w-48" /> : <CountUp value={data.totals.expense} splitCents className="block text-display" />}
             </div>

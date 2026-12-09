@@ -20,6 +20,8 @@ const loaders = {
   recurring: () => import('@/features/recurring/RecurringPage'),
   categories: () => import('@/features/categories/CategoriesPage'),
   settings: () => import('@/features/settings/SettingsPage'),
+  connect: () => import('@/features/account/ConnectPage'),
+  invite: () => import('@/features/account/InvitePage'),
 }
 const TransactionsPage = lazy(loaders.transactions)
 const SummaryPage = lazy(loaders.summary)
@@ -28,6 +30,8 @@ const MorePage = lazy(loaders.more)
 const RecurringPage = lazy(loaders.recurring)
 const CategoriesPage = lazy(loaders.categories)
 const SettingsPage = lazy(loaders.settings)
+const ConnectPage = lazy(loaders.connect)
+const InvitePage = lazy(loaders.invite)
 
 function prefetchPages() {
   const run = () => Object.values(loaders).forEach((load) => void load().catch(() => {}))
@@ -69,6 +73,9 @@ export function App() {
             <Route path="fixos" element={page(<RecurringPage />)} />
             <Route path="categorias" element={page(<CategoriesPage />)} />
             <Route path="config" element={page(<SettingsPage />)} />
+            <Route path="conectar" element={page(<ConnectPage />)} />
+            <Route path="entrar" element={page(<ConnectPage />)} />
+            <Route path="convite" element={page(<InvitePage />)} />
             <Route path="*" element={<HomePage />} />
           </Route>
         </Routes>

@@ -5,6 +5,7 @@ import { PAYMENT_LABELS, type Category, type Transaction } from '@/domain/types'
 import { cn } from '@/lib/cn'
 import { relativeDayLabel } from '@/lib/dates'
 import { formatBRL } from '@/lib/format'
+import { firstName, isShared, usePeople } from '@/sync/people'
 import { spring } from '@/styles/motion'
 import { CategoryAvatar } from './category-avatar'
 
@@ -28,6 +29,9 @@ export function TransactionItem({ tx, category, onEdit, onDelete, showDate }: Tr
   const deleteOpacity = useTransform(x, [-THRESHOLD, -12], [1, 0])
   const editScale = useTransform(x, [0, THRESHOLD], [0.6, 1])
   const deleteScale = useTransform(x, [-THRESHOLD, 0], [1, 0.6])
+  const people = usePeople()
+  // Planilha compartilhada: mostra quem lançou.
+  const author = tx.authorId && isShared(people) ? people.find((p) => p.id === tx.authorId) : undefined
 
   const onDragEnd = (_: unknown, info: PanInfo) => {
     if (info.offset.x > THRESHOLD) onEdit(tx)
@@ -40,6 +44,7 @@ export function TransactionItem({ tx, category, onEdit, onDelete, showDate }: Tr
     tx.payment ? PAYMENT_LABELS[tx.payment] : null,
     tx.installmentTotal ? `${tx.installmentIndex}/${tx.installmentTotal}` : null,
     showDate ? relativeDayLabel(tx.date) : null,
+    author ? firstName(author.name) : null,
   ].filter(Boolean)
 
   const income = tx.type === 'income'

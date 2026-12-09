@@ -1,15 +1,29 @@
 import { resetDb } from '@/db/test-setup'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createGasHarness, type GasHarness } from '../../apps-script/gas-harness'
+import { createGasHarness, TEST_SETUP_KEY, type GasHarness } from '../../apps-script/gas-harness'
 import { createTransactions, deleteTransactions, ensureDefaultCategories, saveCategory, updateTransaction, wipeLocalData } from '@/db/mutations'
 import { db } from '@/db/schema'
 import { OUTROS_ID } from '@/domain/categories'
-import { ping } from './api'
-import { checkWebAppUrl, generateToken, saveConfig } from './config'
+import { signOut, startSession } from './account'
+import { acceptInvite, createInvite, login, ping, setupOwner, status } from './api'
+import { appLink, checkWebAppUrl, extractWebAppUrl, loadConfig, saveConfig, type SheetsConfig } from './config'
 import { __resetSyncState, syncNow, syncStore } from './engine'
+import { __resetPeople, loadPeople } from './people'
 
 const URL_OK = 'https://script.google.com/macros/s/AKfycbTESTE123/exec'
-const TOKEN = 'segredo-de-teste-123'
+const OWNER = { name: 'Gustavo', email: 'gus@example.com', password: 'senha-do-dono-1' }
+
+/** Cria a conta do dono na planilha simulada e entra neste "aparelho". */
+async function connect(url = URL_OK) {
+  const auth = await setupOwner(url, { setupKey: TEST_SETUP_KEY, ...OWNER })
+  saveConfig({ url, session: auth.session, user: auth.user })
+  return auth
+}
+
+const config = () => loadConfig() as SheetsConfig
+
+/** Aparelho "conectado" sem falar com a planilha (para simular falhas de rede). */
+const fakeSignedIn = () => saveConfig({ url: URL_OK, session: 'v1.x', user: { id: 'u1', name: 'A', email: 'a@b.co', role: 'owner' } })
 
 const draft = {
   date: '2026-12-09',
@@ -31,12 +45,15 @@ beforeEach(async () => {
   await resetDb()
   __resetSyncState()
   await ensureDefaultCategories()
-  gas = createGasHarness({ token: TOKEN })
+  localStorage.clear()
+  __resetPeople()
+  gas = createGasHarness()
   vi.stubGlobal('fetch', gas.fetch)
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const lancamentos = () => gas.ss.getSheetByName('Lancamentos')!.rowsAsObjects()
@@ -53,7 +70,7 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
 
   it('primeira conexão envia categorias e lançamentos, e esvazia a fila', async () => {
     await createTransactions([draft, { ...draft, description: 'Uber', amountCents: 1800 }])
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     const r = await syncNow()
     expect(r.ok).toBe(true)
     expect(syncStore.get().phase).toBe('idle')
@@ -66,7 +83,7 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
 
   it('edição feita na planilha aparece no app', async () => {
     const [t] = await createTransactions([draft])
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
     gas.userEdit('Lancamentos', 2, 'Valor', 31.9)
     await new Promise((r) => setTimeout(r, 5))
@@ -75,7 +92,7 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
   })
 
   it('linha criada na planilha aparece no app', async () => {
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
     gas.userAppendRow('Lancamentos', { Data: '08/12/2026', 'Descrição': 'Cinema', Valor: 45, Categoria: 'Lazer' })
     await syncNow()
@@ -85,7 +102,7 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
 
   it('edição e exclusão no app chegam na planilha', async () => {
     const [t] = await createTransactions([draft])
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
     await updateTransaction(t.id, { amountCents: 9999 })
     await syncNow({ pull: false })
@@ -97,7 +114,7 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
 
   it('categoria aprendida é sincronizada', async () => {
     const [t] = await createTransactions([{ ...draft, description: 'Açaí', categoryId: OUTROS_ID }])
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
     await updateTransaction(t.id, { categoryId: 'cat-alimentacao' })
     await syncNow()
@@ -107,7 +124,7 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
 
   it('conflito: a versão local mais nova vence a da planilha', async () => {
     const [t] = await createTransactions([draft])
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
     gas.userEdit('Lancamentos', 2, 'Valor', 10)
     await new Promise((r) => setTimeout(r, 5))
@@ -120,7 +137,7 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
   it('apagar dados locais e sincronizar restaura tudo da planilha', async () => {
     await createTransactions([draft])
     await saveCategory({ name: 'Pets', emoji: '🐶', color: '#000000', kind: 'expense', keywords: ['ração'] })
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
     await wipeLocalData()
     expect(await db.transactions.count()).toBe(0)
@@ -131,39 +148,134 @@ describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
 
   it('planilha nova (URL nova) é repovoada com os dados locais', async () => {
     await createTransactions([draft])
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
     // A pessoa apagou a planilha e criou outra, com outro script e outra URL.
-    gas = createGasHarness({ token: TOKEN })
+    gas = createGasHarness()
     vi.stubGlobal('fetch', gas.fetch)
-    saveConfig({ url: URL_OK.replace('TESTE123', 'NOVA456'), token: TOKEN })
+    await connect(URL_OK.replace('TESTE123', 'NOVA456'))
     await syncNow()
     expect(lancamentos()).toHaveLength(1)
   })
 })
 
-describe('erros de conexão', () => {
-  it('token errado → erro UNAUTHORIZED com mensagem clara', async () => {
-    saveConfig({ url: URL_OK, token: 'errado' })
-    const r = await syncNow()
-    expect(r.ok).toBe(false)
-    expect(syncStore.get().phase).toBe('error')
-    expect(syncStore.get().error?.code).toBe('UNAUTHORIZED')
-    expect(syncStore.get().error?.message).toContain('Token inválido')
+describe('contas', () => {
+  it('lançamento feito no app leva o autor; a planilha mostra o nome', async () => {
+    const auth = await connect()
+    const [t] = await createTransactions([draft])
+    expect(t.authorId).toBe(auth.user.id)
+    await syncNow()
+    expect(lancamentos()[0]).toMatchObject({ Quem: 'Gustavo', autorId: auth.user.id })
+    expect(loadPeople().map((p) => p.name)).toEqual(['Gustavo'])
   })
 
-  it('script sem token configurado', async () => {
-    gas = createGasHarness({ token: null })
-    vi.stubGlobal('fetch', gas.fetch)
-    saveConfig({ url: URL_OK, token: TOKEN })
+  it('primeira conexão: lançamentos feitos antes passam a ser de quem conectou', async () => {
+    const [t] = await createTransactions([draft])
+    expect(t.authorId).toBeUndefined()
+    const auth = await connect()
     await syncNow()
-    expect(syncStore.get().error?.code).toBe('NO_TOKEN_CONFIGURED')
+    expect((await db.transactions.get(t.id))?.authorId).toBe(auth.user.id)
+    expect(lancamentos()[0].Quem).toBe('Gustavo')
+  })
+
+  it('duas pessoas na mesma planilha veem os lançamentos uma da outra', async () => {
+    await connect()
+    await createTransactions([draft])
+    await syncNow()
+    const invite = await createInvite(config())
+    // Outro aparelho: banco vazio, entra pelo convite.
+    await signOut()
+    const ana = await acceptInvite(URL_OK, { code: invite.code, name: 'Ana', email: 'ana@example.com', password: 'senha-da-ana-1' })
+    await startSession(URL_OK, ana)
+    await createTransactions([{ ...draft, description: 'Mercado' }])
+    await syncNow()
+    const all = await db.transactions.toArray()
+    expect(all.map((t) => [t.description, t.authorId === ana.user.id]).sort()).toEqual([
+      ['Gasolina', false],
+      ['Mercado', true],
+    ])
+    expect(loadPeople().map((p) => p.name).sort()).toEqual(['Ana', 'Gustavo'])
+  })
+
+  it('sair apaga os dados do aparelho e mantém a URL para entrar de novo', async () => {
+    await connect()
+    await createTransactions([draft])
+    await syncNow()
+    await signOut()
+    expect(await db.transactions.count()).toBe(0)
+    expect(loadConfig()).toMatchObject({ url: URL_OK, session: '', user: { email: OWNER.email } })
+    await syncNow()
+    expect(syncStore.get().phase).toBe('signedOut')
+    const again = await login(URL_OK, { email: OWNER.email, password: OWNER.password })
+    await startSession(URL_OK, again)
+    await syncNow()
+    expect(await db.transactions.count()).toBe(1)
+  })
+
+  it('entrar descartando os dados locais', async () => {
+    await connect()
+    await syncNow()
+    await signOut()
+    await createTransactions([{ ...draft, description: 'Teste local' }])
+    const again = await login(URL_OK, { email: OWNER.email, password: OWNER.password })
+    await startSession(URL_OK, again, { discardLocal: true })
+    await syncNow()
+    expect(await db.transactions.count()).toBe(0)
+    expect(lancamentos()).toHaveLength(0)
+  })
+
+  it('sessão renovada pelo script fica guardada', async () => {
+    await connect()
+    const before = config().session
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + 40 * 86400000)
+    await syncNow()
+    expect(syncStore.get().phase).toBe('idle')
+    expect(config().session).not.toBe(before)
+  })
+
+  it('status público diz se falta criar a conta do dono', async () => {
+    expect(await status(URL_OK)).toMatchObject({ needsSetup: true, spreadsheetName: 'Meus Gastos' })
+    await connect()
+    expect(await status(URL_OK)).toMatchObject({ needsSetup: false })
+  })
+})
+
+describe('erros de conexão', () => {
+  it('sessão recusada → pede para entrar de novo, sem perder dados', async () => {
+    const auth = await connect()
+    await createTransactions([draft])
+    saveConfig({ ...config(), session: 'v1.sessao.invalida.0.x' })
+    const r = await syncNow()
+    expect(r.ok).toBe(false)
+    expect(syncStore.get().phase).toBe('signedOut')
+    expect(syncStore.get().error?.code).toBe('UNAUTHORIZED')
+    expect(syncStore.get().error?.message).toContain('Entre de novo')
+    expect(config()).toMatchObject({ session: '', user: { id: auth.user.id } })
+    expect(await db.transactions.count()).toBe(1)
+    expect(await db.outbox.count()).toBeGreaterThan(0)
+  })
+
+  it('script antigo (sem contas) → pede para atualizar o Code.gs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, apiVersion: 1, error: { code: 'UNAUTHORIZED', message: 'Token inválido.' } }))),
+    )
+    await expect(status(URL_OK)).rejects.toMatchObject({ code: 'VERSION' })
+  })
+
+  it('erros de conta trazem a mensagem do script', async () => {
+    await connect()
+    await expect(login(URL_OK, { email: OWNER.email, password: 'errada' })).rejects.toMatchObject({
+      code: 'BAD_LOGIN',
+      message: 'E-mail ou senha incorretos.',
+    })
   })
 
   it('sem internet → offline, dados continuam na fila', async () => {
     await createTransactions([draft])
     vi.stubGlobal('navigator', { onLine: false })
-    saveConfig({ url: URL_OK, token: TOKEN })
+    fakeSignedIn()
     await syncNow()
     expect(syncStore.get().phase).toBe('offline')
     expect(await db.outbox.count()).toBeGreaterThan(0)
@@ -171,14 +283,14 @@ describe('erros de conexão', () => {
 
   it('falha de rede (URL errada, acesso restrito, script apagado) → NETWORK', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
-    saveConfig({ url: URL_OK, token: TOKEN })
+    fakeSignedIn()
     await syncNow()
     expect(syncStore.get().error?.code).toBe('NETWORK')
   })
 
   it('resposta HTML (não é a API) → NOT_API', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>Página não encontrada</html>', { status: 200 })))
-    saveConfig({ url: URL_OK, token: TOKEN })
+    fakeSignedIn()
     await syncNow()
     expect(syncStore.get().error?.code).toBe('NOT_API')
   })
@@ -186,30 +298,34 @@ describe('erros de conexão', () => {
   it('URL em formato errado → BAD_URL sem chamar a rede', async () => {
     const spy = vi.fn()
     vi.stubGlobal('fetch', spy)
-    saveConfig({ url: 'https://docs.google.com/spreadsheets/d/abc', token: TOKEN })
+    saveConfig({ url: 'https://docs.google.com/spreadsheets/d/abc', session: 'x', user: { id: 'u1', name: 'A', email: 'a@b.co', role: 'owner' } })
     await syncNow()
     expect(syncStore.get().error?.code).toBe('BAD_URL')
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it('POST usa text/plain (sem preflight CORS)', async () => {
+  it('tudo vai por POST text/plain (sem preflight CORS) e a sessão nunca vai na URL', async () => {
     const spy = vi.fn(gas.fetch)
     vi.stubGlobal('fetch', spy)
     await createTransactions([draft])
-    saveConfig({ url: URL_OK, token: TOKEN })
+    await connect()
     await syncNow()
-    const post = spy.mock.calls.find(([, init]) => init?.method === 'POST')!
-    expect(new Headers(post[1]!.headers).get('content-type')).toMatch(/^text\/plain/)
-    const get = spy.mock.calls.find(([, init]) => init?.method === 'GET')!
-    expect(get[1]!.headers).toBeUndefined()
+    expect(spy.mock.calls.length).toBeGreaterThan(2)
+    for (const [url, init] of spy.mock.calls) {
+      expect(init?.method).toBe('POST')
+      expect(new Headers(init!.headers).get('content-type')).toMatch(/^text\/plain/)
+      expect(String(url)).toBe(URL_OK)
+    }
   })
 })
 
 describe('config', () => {
-  it('ping retorna nome da planilha e contagens', async () => {
-    const r = await ping({ url: URL_OK, token: TOKEN })
+  it('ping retorna nome da planilha, contagens e a pessoa', async () => {
+    await connect()
+    const r = await ping(config())
     expect(r.spreadsheetName).toBe('Meus Gastos')
     expect(r.counts.transactions).toBe(0)
+    expect(r.user.name).toBe('Gustavo')
   })
   it('valida a URL do Web App', () => {
     expect(checkWebAppUrl(URL_OK)).toBeNull()
@@ -218,9 +334,16 @@ describe('config', () => {
     expect(checkWebAppUrl('http://script.google.com/macros/s/AKfy/exec')).toBe('format')
     expect(checkWebAppUrl('')).toBe('empty')
   })
-  it('gera tokens fortes e diferentes', () => {
-    const a = generateToken()
-    expect(a).toHaveLength(40)
-    expect(a).not.toBe(generateToken())
+  it('acha a URL do Web App dentro de um link de convite', () => {
+    const link = appLink('convite', { u: URL_OK, c: 'ABC' }, 'https://t4voom.github.io/controle_gastos/')
+    expect(link).toContain('#/convite?u=https%3A%2F%2Fscript.google.com')
+    expect(extractWebAppUrl(link)).toBe(URL_OK)
+    expect(extractWebAppUrl(`  ${URL_OK} `)).toBe(URL_OK)
+    expect(extractWebAppUrl('qualquer coisa')).toBe('qualquer coisa')
+  })
+
+  it('formato antigo da configuração ({url, token}) vira "precisa entrar"', () => {
+    localStorage.setItem('cg.sheets', JSON.stringify({ url: URL_OK, token: 'antigo' }))
+    expect(loadConfig()).toEqual({ url: URL_OK, session: '', user: null })
   })
 })

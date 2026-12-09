@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertCircle, Check, CloudOff, HardDrive, RefreshCw, Settings } from 'lucide-react'
+import { AlertCircle, Check, CloudOff, HardDrive, LogIn, RefreshCw, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { syncNow } from '@/sync/engine'
@@ -13,6 +13,8 @@ function describe(ind: Indicator): { icon: React.ReactNode; label: string; tone:
   switch (ind.kind) {
     case 'local':
       return { icon: <HardDrive />, label: 'Só no aparelho', tone: 'text-fg-muted' }
+    case 'signedOut':
+      return { icon: <LogIn />, label: ind.expired ? 'Entrar de novo' : 'Entrar', tone: 'text-warning' }
     case 'synced':
       return { icon: <Check />, label: 'Sincronizado', tone: 'text-income' }
     case 'pending':
@@ -39,6 +41,7 @@ export function SyncIndicator({ className }: { className?: string }) {
 
   const onClick = () => {
     if (ind.kind === 'local') navigate('/config')
+    else if (ind.kind === 'signedOut') navigate('/entrar')
     else if (ind.kind === 'error') setDetails(true)
     else void syncNow()
   }

@@ -41,6 +41,11 @@ export interface Transaction extends SyncFields {
   /** Preenchido quando o lançamento foi gerado por um Fixo. */
   recurringId: string | null
   note: string
+  /**
+   * Quem lançou (id da conta na planilha compartilhada). Vazio em dados só
+   * locais; a planilha preenche com quem enviou.
+   */
+  authorId?: string
 }
 
 export type CategoryKind = 'expense' | 'income'

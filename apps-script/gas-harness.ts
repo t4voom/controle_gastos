@@ -7,6 +7,7 @@
  *   • apóstrofo inicial força texto · fórmulas começam com "="
  *   • getLastRow/getLastColumn ignoram células vazias
  */
+import { createHash, createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
@@ -265,9 +266,14 @@ export interface GasResponse {
   [k: string]: unknown
 }
 
+/** Bytes como o Apps Script devolve: números de -128 a 127. */
+const toSigned = (buf: Buffer) => Array.from(buf, (b) => (b > 127 ? b - 256 : b))
+const toBuffer = (v: string | number[]) => (typeof v === 'string' ? Buffer.from(v, 'utf8') : Buffer.from(v.map((b) => b & 255)))
+
 export interface GasHarness {
   ss: FakeSpreadsheet
   properties: Map<string, string>
+  cache: Map<string, string>
   doGet: (params: Record<string, string>) => GasResponse
   doPost: (body: unknown) => GasResponse
   /** Simula a pessoa editando uma célula na planilha (dispara onEdit). */
@@ -280,10 +286,13 @@ export interface GasHarness {
   fetch: typeof fetch
 }
 
-export function createGasHarness(opts: { token?: string | null } = {}): GasHarness {
+export const TEST_SETUP_KEY = 'ABCD-EFGH-JKLM-NPQR-STUV'
+
+export function createGasHarness(opts: { setupKey?: string | null } = {}): GasHarness {
   const ss = new FakeSpreadsheet()
   const properties = new Map<string, string>()
-  if (opts.token !== null) properties.set('TOKEN', opts.token ?? 'segredo-de-teste-123')
+  if (opts.setupKey !== null) properties.set('CHAVE_CONFIGURACAO', opts.setupKey ?? TEST_SETUP_KEY)
+  const cache = new Map<string, string>()
   const logs: string[] = []
 
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -300,7 +309,21 @@ export function createGasHarness(opts: { token?: string | null } = {}): GasHarne
       newConditionalFormatRule: () => builder('conditional'),
     },
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: (k: string) => properties.get(k) ?? null }),
+      getScriptProperties: () => ({
+        getProperty: (k: string) => properties.get(k) ?? null,
+        setProperty: (k: string, v: string) => {
+          if (v.length > 9 * 1024) throw new Error(`Propriedade ${k} passa de 9 kB`)
+          properties.set(k, String(v))
+        },
+        deleteProperty: (k: string) => properties.delete(k),
+      }),
+    },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k: string) => cache.get(k) ?? null,
+        put: (k: string, v: string) => void cache.set(k, String(v)),
+        remove: (k: string) => void cache.delete(k),
+      }),
     },
     LockService: {
       getScriptLock: () => ({ tryLock: () => true, waitLock: () => undefined, releaseLock: () => undefined }),
@@ -315,6 +338,14 @@ export function createGasHarness(opts: { token?: string | null } = {}): GasHarne
     Utilities: {
       getUuid: () => crypto.randomUUID(),
       sleep: () => undefined,
+      DigestAlgorithm: { SHA_256: 'sha256' },
+      Charset: { UTF_8: 'utf8' },
+      computeDigest: (alg: string, value: string | number[]) => toSigned(createHash(alg).update(toBuffer(value)).digest()),
+      computeHmacSha256Signature: (value: string | number[], key: string | number[]) =>
+        toSigned(createHmac('sha256', toBuffer(key)).update(toBuffer(value)).digest()),
+      base64Encode: (v: string | number[]) => toBuffer(v).toString('base64'),
+      base64EncodeWebSafe: (v: string | number[]) => toBuffer(v).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
+      newBlob: (s: string) => ({ getBytes: () => toSigned(Buffer.from(s, 'utf8')) }),
       formatDate: (d: Date, _tz: string, fmt: string) => {
         const y = d.getFullYear()
         const m = pad(d.getMonth() + 1)
@@ -338,6 +369,7 @@ export function createGasHarness(opts: { token?: string | null } = {}): GasHarne
   const harness: GasHarness = {
     ss,
     properties,
+    cache,
     logs,
     doGet: (params) => call('doGet', { parameter: params }),
     doPost: (body) => call('doPost', { postData: { contents: typeof body === 'string' ? body : JSON.stringify(body), type: 'text/plain' } }),

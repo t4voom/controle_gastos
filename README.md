@@ -1,7 +1,9 @@
 # Controle de Gastos
 
 App de controle de gastos pessoais para o celular: rápido, bonito, funciona
-sem internet e guarda tudo numa **planilha do Google Sheets que é sua**.
+sem internet e guarda tudo numa **planilha do Google Sheets que é sua**. Tem
+login com e-mail e senha e dá para **usar a dois** (casal ou família) na mesma
+planilha, vendo quem lançou cada gasto.
 
 **🔗 Site publicado:** https://t4voom.github.io/controle_gastos/
 (só funciona depois de ativar o GitHub Pages: veja [Publicar no GitHub Pages](#publicar-no-github-pages))
@@ -37,7 +39,7 @@ sem internet e guarda tudo numa **planilha do Google Sheets que é sua**.
   O app **aprende**: corrigiu "açaí" para Alimentação uma vez, nas próximas ele já acerta.
 - **Telas:**
   - **Início:** saldo do mês, gasto de hoje e do mês, mini gráfico da semana, últimos lançamentos.
-  - **Lançamentos:** agrupados por dia, com busca e filtros por período, categoria, pagamento e tipo.
+  - **Lançamentos:** agrupados por dia, com busca e filtros por período, categoria, pagamento, tipo e pessoa.
   - **Resumo:**
     - rosca por categoria e barras por dia;
     - comparação com o mês anterior (setas e %);
@@ -45,13 +47,17 @@ sem internet e guarda tudo numa **planilha do Google Sheets que é sua**.
   - **Orçamentos:** limite geral e por categoria. A barra fica amarela em 80% e vermelha ao estourar.
   - **Fixos:** aluguel, assinaturas, salário… lançados sozinhos todo mês.
   - **Configurações:**
-    - conexão com a planilha e tema claro/escuro;
+    - planilha e conta (entrar, sair, trocar senha) e tema claro/escuro;
+    - pessoas: convidar por link (WhatsApp), remover, link para nova senha;
     - exportar CSV e dados de exemplo;
     - apagar dados do aparelho.
 - **Offline de verdade.** Tudo é salvo primeiro no aparelho (IndexedDB) e entra numa fila. Quando há
   internet, a fila vai para a planilha, e mudanças feitas lá são buscadas ao abrir o app e a cada 3 minutos.
   Um indicador discreto mostra: sincronizado, sincronizando, offline com X pendentes ou erro (com botão
   para tentar de novo).
+- **Login e uso a dois.** Cada pessoa entra com e-mail e senha. O dono da planilha convida outra pessoa por
+  um link (vale 7 dias, uso único). Os dois lançam na mesma planilha; cada lançamento mostra quem fez, a
+  planilha ganha a coluna **Quem** e o Resumo e os filtros têm o seletor **Todos · Eu · Ela**.
 - **Instalável (PWA).** Ícone próprio, tela cheia e abre instantaneamente.
 
 ## Como rodar no computador
@@ -86,16 +92,21 @@ Siga o passo a passo em **[SETUP-SHEETS.md](SETUP-SHEETS.md)**. São uns 10 minu
 
 1. Criar a planilha.
 2. Colar o script [`apps-script/Code.gs`](apps-script/Code.gs).
-3. Criar o token.
-4. Autorizar o script.
-5. Publicar como Web App.
-6. Colar a URL e o token no app.
+3. Rodar a função `setup` (autoriza o script e mostra a **chave de configuração**).
+4. Publicar como Web App.
+5. No app, colar a URL e criar a conta de dono (chave + nome + e-mail + senha).
+6. Convidar quem quiser: **Configurações › Pessoas › Convidar pessoa**.
 
-O guia também explica como atualizar (republicar) o script e resolver os erros mais comuns.
+O guia também explica como entrar em outros aparelhos, recuperar a senha, remover alguém, atualizar
+(republicar) o script e resolver os erros mais comuns.
 
-> 🔒 **Segurança:** a URL do Web App e o token **nunca vão para o repositório**. Eles ficam só nas
-> configurações do app, no seu aparelho (cada aparelho é configurado uma vez). O `.gitignore` bloqueia
-> `.env` e arquivos de credenciais.
+> 🔒 **Segurança:**
+> - A URL do Web App, a chave de configuração e as sessões **nunca vão para o repositório**. A URL e a
+>   sessão ficam só no aparelho; a senha não fica guardada em lugar nenhum.
+> - As contas ficam nas Propriedades do script da sua planilha, com a senha só como hash PBKDF2-SHA256
+>   com sal. Convites e links de nova senha guardam só o hash do código.
+> - Há limite de tentativas de senha e de chave. Trocar a senha ou remover alguém derruba as sessões.
+> - O `.gitignore` bloqueia `.env` e arquivos de credenciais.
 
 ## Publicar no GitHub Pages
 
@@ -170,7 +181,7 @@ src/
   domain/           regras puras: parser da entrada rápida, categorias,
                     parcelas, fixos, estatísticas (tudo testado)
   db/               IndexedDB, gravações + fila, dados de exemplo
-  sync/             cliente da API, motor de sincronização, merge
+  sync/             cliente da API, sessão/conta, motor de sincronização, merge
   components/ui/    kit visual (botão, card, sheet, toast…)
   components/app/   peças do app (navegação, item de lançamento…)
   features/         uma pasta por tela
@@ -196,11 +207,11 @@ src/
 6. **Entrada por voz** ("vinte e cinco de gasolina") usando o mesmo parser.
 7. **Compartilhar via PWA** (`share_target`): mandar um comprovante ou texto de outro app direto para a
    entrada rápida.
-8. **Uso a dois** (casal ou família), mostrando quem lançou cada gasto.
+8. **Divisão de contas** entre as pessoas da planilha ("quem deve quanto") e orçamentos por pessoa.
 9. **Relatórios:**
    - evolução de 12 meses;
    - comparação por categoria ao longo do ano;
    - exportação em PDF.
 10. **Reordenar categorias arrastando** e subcategorias (ex.: Alimentação › Delivery).
-11. **Login com Google (OAuth)** no lugar do token, e criptografia opcional dos dados na planilha.
+11. **Criptografia opcional** dos dados na planilha e login com Google como alternativa à senha.
 12. **Testes ponta a ponta** com Playwright no CI e Lighthouse CI para vigiar a performance.

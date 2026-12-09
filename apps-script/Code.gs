@@ -4,14 +4,26 @@
  * ═══════════════════════════════════════════════════════════════════
  *
  *  Cole este arquivo inteiro em Extensões › Apps Script (arquivo Code.gs)
- *  da sua planilha, defina a propriedade TOKEN e publique como Web App.
- *  Passo a passo completo: SETUP-SHEETS.md no repositório.
+ *  da sua planilha, rode a função setup (▶ Executar) e publique como
+ *  Web App. Passo a passo completo: SETUP-SHEETS.md no repositório.
  *
- *  Endpoints (sempre respondem JSON):
- *    GET  ?action=ping&token=…            → testa a conexão
- *    GET  ?action=pull&token=…&since=ISO  → registros alterados desde `since`
- *    POST {token, action:"push", changes} → cria/edita/exclui em lote
- *         (o app envia Content-Type: text/plain para evitar preflight CORS)
+ *  Contas: cada pessoa entra com e-mail e senha. A primeira conta (a do
+ *  dono) é criada com a CHAVE DE CONFIGURAÇÃO que a função setup mostra no
+ *  registro de execução; as outras pessoas entram por um link de convite
+ *  gerado no app. As contas ficam nas Propriedades do script (senhas só
+ *  como hash PBKDF2), nunca na planilha.
+ *
+ *  Endpoints (sempre respondem JSON; o app envia POST com
+ *  Content-Type: text/plain para evitar preflight CORS):
+ *    GET (qualquer)                               → status público, sem dados
+ *    POST {action:"status"}                       → idem
+ *    POST {action:"auth.setup", setupKey, name, email, password}
+ *    POST {action:"auth.login", email, password}
+ *    POST {action:"auth.inviteInfo", code}
+ *    POST {action:"auth.accept", code, name, email, password}
+ *    POST {action:"auth.recover", setupKey, email, password}
+ *    POST {session, action:"ping"|"pull"|"push"|"auth.me"|
+ *          "auth.changePassword"|"people.*", …}
  *
  *  Regras:
  *    • Abas criadas automaticamente: Lancamentos, Categorias, Orcamentos,
@@ -23,9 +35,24 @@
  * ═══════════════════════════════════════════════════════════════════
  */
 
-var API_VERSION = 1;
-var TOKEN_PROPERTY = 'TOKEN';
+var API_VERSION = 2;
 var DEFAULT_CATEGORY_ID = 'cat-outros';
+
+/* Contas e sessões (Propriedades do script). */
+var SETUP_KEY_PROPERTY = 'CHAVE_CONFIGURACAO';
+var USERS_PROPERTY = 'CONTAS';
+var INVITES_PROPERTY = 'CONVITES';
+var SECRET_PROPERTY = 'SEGREDO_SESSOES';
+var DAY_MS = 24 * 60 * 60 * 1000;
+var SESSION_DAYS = 365;
+/** Sessões com mais de 30 dias são renovadas automaticamente. */
+var SESSION_RENEW_AFTER_DAYS = 30;
+var INVITE_DAYS = 7;
+var PASSWORD_ITERATIONS = 2000;
+var MIN_PASSWORD_LENGTH = 8;
+var MAX_PEOPLE = 10;
+var MAX_PENDING_INVITES = 20;
+var CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 var PAYMENT_LABELS = { pix: 'Pix', credito: 'Crédito', debito: 'Débito', dinheiro: 'Dinheiro', boleto: 'Boleto', outro: 'Outro' };
 var TYPE_LABELS = { expense: 'Gasto', income: 'Entrada' };
@@ -82,10 +109,12 @@ var SCHEMA = {
       { h: 'Pagamento', k: 'payment', t: 'payment', w: 110 },
       { h: 'Parcela', k: '_installment', t: 'installment', w: 80 },
       { h: 'Observação', k: 'note', t: 'str', w: 220 },
+      { h: 'Quem', k: 'authorId', t: 'authorName', w: 110 },
       { h: 'id', k: 'id', t: 'text', tech: true, w: 150 },
       { h: 'categoriaId', k: 'categoryId', t: 'catId', tech: true, w: 140 },
       { h: 'grupoParcelas', k: 'groupId', t: 'text', tech: true, w: 150 },
       { h: 'fixoId', k: 'recurringId', t: 'text', tech: true, w: 150 },
+      { h: 'autorId', k: 'authorId', t: 'authorId', tech: true, w: 150 },
     ].concat(techColumns_()),
   },
   budgets: {
@@ -135,15 +164,32 @@ var TABLE_ORDER = ['categories', 'transactions', 'budgets', 'recurring', 'settin
  *  Entradas do Web App
  * ════════════════════════════════════════════════════════════════ */
 
-function doGet(e) {
-  return respond_(function () {
-    var p = (e && e.parameter) || {};
-    checkToken_(p.token);
-    var action = p.action || 'pull';
-    if (action === 'ping') return ping_();
-    if (action === 'pull') return withLock_(function () { return pull_(p.since); });
-    throw apiError_('BAD_REQUEST', 'Ação desconhecida: ' + action);
-  });
+/** Ações que não exigem sessão. */
+var PUBLIC_ACTIONS = {
+  status: function () { return status_(); },
+  'auth.setup': function (body) { return withLock_(function () { return authSetup_(body); }); },
+  'auth.login': function (body) { return authLogin_(body); },
+  'auth.inviteInfo': function (body) { return inviteInfo_(body); },
+  'auth.accept': function (body) { return withLock_(function () { return authAccept_(body); }); },
+  'auth.recover': function (body) { return withLock_(function () { return authRecover_(body); }); },
+};
+
+/** Ações que exigem sessão válida: recebem (pessoa, corpo, contas). */
+var SESSION_ACTIONS = {
+  ping: function (user) { return ping_(user); },
+  pull: function (user, body) { return withLock_(function () { return pull_(body.since, user); }); },
+  push: function (user, body) { return withLock_(function () { return push_(body.changes || {}, user); }); },
+  'auth.me': function (user, body, users) { return { user: publicUser_(user), people: peopleFor_(users, user) }; },
+  'auth.changePassword': function (user, body) { return withLock_(function () { return changePassword_(user, body); }); },
+  'people.list': function (user, body, users) { return peopleList_(user, users); },
+  'people.invite': function (user) { return withLock_(function () { return peopleInvite_(user); }); },
+  'people.resetLink': function (user, body) { return withLock_(function () { return peopleResetLink_(user, body); }); },
+  'people.remove': function (user, body) { return withLock_(function () { return peopleRemove_(user, body); }); },
+  'people.cancelInvite': function (user, body) { return withLock_(function () { return peopleCancelInvite_(user, body); }); },
+};
+
+function doGet() {
+  return respond_(function () { return status_(); });
 }
 
 function doPost(e) {
@@ -154,33 +200,62 @@ function doPost(e) {
     } catch (err) {
       throw apiError_('BAD_REQUEST', 'O corpo da requisição não é um JSON válido.');
     }
-    checkToken_(body.token);
-    if (body.action === 'push') return withLock_(function () { return push_(body.changes || {}); });
-    if (body.action === 'pull') return withLock_(function () { return pull_(body.since); });
-    if (body.action === 'ping') return ping_();
-    throw apiError_('BAD_REQUEST', 'Ação desconhecida: ' + body.action);
+    if (!body || typeof body !== 'object') throw apiError_('BAD_REQUEST', 'Requisição vazia.');
+    var action = String(body.action || '');
+    if (Object.prototype.hasOwnProperty.call(PUBLIC_ACTIONS, action)) return PUBLIC_ACTIONS[action](body);
+    if (Object.prototype.hasOwnProperty.call(SESSION_ACTIONS, action)) {
+      var auth = requireSession_(body.session);
+      var out = SESSION_ACTIONS[action](auth.user, body, auth.users);
+      // Sessão antiga renovada (a não ser que a ação já tenha emitido uma nova).
+      if (auth.renewed && out.session === undefined) out.session = auth.renewed;
+      return out;
+    }
+    throw apiError_('BAD_REQUEST', 'Ação desconhecida: ' + action);
   });
 }
 
 /**
- * Rode esta função UMA VEZ pelo editor (botão ▶ Executar) para autorizar o
- * script e criar as abas. Depois confira o log.
+ * Rode esta função pelo editor (botão ▶ Executar) para autorizar o script,
+ * criar as abas e ver a CHAVE DE CONFIGURAÇÃO no registro de execução.
+ * Pode rodar de novo quando quiser rever a chave.
  */
 function setup() {
   var ctx = createContext_();
   TABLE_ORDER.forEach(function (table) { loadTable_(ctx, table); });
-  var token = PropertiesService.getScriptProperties().getProperty(TOKEN_PROPERTY);
+  secret_();
+  var key = getSetupKey_();
+  if (!key) {
+    key = formatSetupKey_(randomCode_(20));
+    PropertiesService.getScriptProperties().setProperty(SETUP_KEY_PROPERTY, key);
+  }
+  var users = loadUsers_();
+  var owner = ownerOf_(users);
   console.log('✅ Abas prontas: ' + TABLE_ORDER.map(function (t) { return SCHEMA[t].sheet; }).join(', '));
-  console.log(token
-    ? '✅ Token configurado (' + token.length + ' caracteres).'
-    : '⚠️ Falta o token: Configurações do projeto › Propriedades do script › TOKEN');
+  console.log('🔑 Chave de configuração: ' + key);
+  if (owner) {
+    var active = Object.keys(users).filter(function (id) { return !users[id].removed; }).length;
+    console.log('👤 Dono: ' + owner.name + ' <' + owner.email + '> · pessoas com acesso: ' + active);
+    console.log('   (A chave também serve para redefinir senhas em "Esqueci a senha".)');
+  } else {
+    console.log('👉 Agora publique como App da Web e, no app, use a URL e esta chave para criar sua conta.');
+  }
 }
 
 /* ════════════════════════════════════════════════════════════════
  *  Ações
  * ════════════════════════════════════════════════════════════════ */
 
-function ping_() {
+function status_() {
+  var users = loadUsers_();
+  return {
+    app: 'controle-gastos',
+    spreadsheetName: SpreadsheetApp.getActive().getName(),
+    needsSetup: !ownerOf_(users),
+    setupKeyReady: !!getSetupKey_(),
+  };
+}
+
+function ping_(user) {
   var ss = SpreadsheetApp.getActive();
   var ctx = createContext_();
   var counts = {};
@@ -193,10 +268,11 @@ function ping_() {
     spreadsheetName: ss.getName(),
     timeZone: ss.getSpreadsheetTimeZone(),
     counts: counts,
+    user: publicUser_(user),
   };
 }
 
-function pull_(since) {
+function pull_(since, user) {
   var serverTime = new Date().toISOString();
   var sinceMs = since ? Date.parse(since) : NaN;
   var ctx = createContext_();
@@ -216,10 +292,10 @@ function pull_(since) {
     }
     data[table] = out;
   });
-  return { serverTime: serverTime, data: data };
+  return { serverTime: serverTime, data: data, people: peopleFor_(ctx.users, user) };
 }
 
-function push_(changes) {
+function push_(changes, user) {
   var serverTime = new Date().toISOString();
   var ctx = createContext_();
   var result = { applied: 0, skipped: 0, invalid: 0 };
@@ -264,9 +340,11 @@ function push_(changes) {
           var oldName = String(current[st.colIndex.Nome] || '');
           if (rec.name && oldName && rec.name !== oldName) renamed.push(id);
         }
+        if (table === 'transactions') rec = withAuthor_(rec, cellText_(current, st, 'autorId') || (user && user.id));
         st.values[pos] = toRow_(st, rec, ctx, serverTime, current);
         updatedRows.push(pos);
       } else {
+        if (table === 'transactions') rec = withAuthor_(rec, user && user.id);
         var row = toRow_(st, rec, ctx, serverTime, null);
         index[id] = st.values.length + inserts.length;
         inserts.push(row);
@@ -280,6 +358,504 @@ function push_(changes) {
   });
 
   return { serverTime: serverTime, result: result };
+}
+
+/** Lançamento sem autor: assume `fallback` (quem já constava ou quem enviou). */
+function withAuthor_(rec, fallback) {
+  if (rec.authorId || !fallback) return rec;
+  var copy = {};
+  Object.keys(rec).forEach(function (k) { copy[k] = rec[k]; });
+  copy.authorId = fallback;
+  return copy;
+}
+
+/* ════════════════════════════════════════════════════════════════
+ *  Contas, sessões e convites
+ *
+ *  • Senhas: PBKDF2-HMAC-SHA256 com sal aleatório (nunca guardadas).
+ *  • Sessão: "v1.<id>.<versão>.<expira>.<assinatura HMAC>". Trocar a senha
+ *    ou remover a pessoa muda a versão e derruba as sessões antigas.
+ *  • Convites e links de redefinir senha: código aleatório de uso único,
+ *    guardado só como hash, válido por 7 dias.
+ * ════════════════════════════════════════════════════════════════ */
+
+function authSetup_(body) {
+  var users = loadUsers_();
+  if (ownerOf_(users)) {
+    throw apiError_('ALREADY_SETUP', 'Esta planilha já tem dono. Entre com sua conta ou peça um convite.');
+  }
+  checkSetupKey_(body.setupKey);
+  var name = cleanName_(body.name);
+  var email = cleanEmail_(body.email);
+  checkPassword_(body.password);
+  var user = newUser_(name, email, body.password, 'owner');
+  users[user.id] = user;
+  saveUsers_(users);
+  return sessionResponse_(user, users);
+}
+
+function authLogin_(body) {
+  var users = loadUsers_();
+  if (!ownerOf_(users)) {
+    throw apiError_('NOT_SETUP', 'Esta planilha ainda não tem contas. Crie a conta do dono com a chave de configuração.');
+  }
+  var email = normalizeEmail_(body.email);
+  var key = 'login:' + hashText_(email);
+  var tooMany = 'Muitas tentativas. Espere 15 minutos e tente de novo.';
+  throttle_(key, 5, tooMany);
+  throttle_('login:*', 50, tooMany);
+  var password = String(body.password || '');
+  var user = findByEmail_(users, email);
+  var ok = user && !user.removed ? verifyPassword_(user, password) : (hashPassword_(password, 'x', PASSWORD_ITERATIONS), false);
+  if (!ok) {
+    registerFailure_(key, 900);
+    registerFailure_('login:*', 900);
+    Utilities.sleep(300);
+    throw apiError_('BAD_LOGIN', 'E-mail ou senha incorretos.');
+  }
+  clearFailures_(key);
+  return sessionResponse_(user, users);
+}
+
+function inviteInfo_(body) {
+  var found = findInvite_(body.code);
+  var users = loadUsers_();
+  var inviter = users[found.invite.createdBy];
+  var out = {
+    kind: found.invite.kind,
+    invitedBy: inviter ? inviter.name : '',
+    spreadsheetName: SpreadsheetApp.getActive().getName(),
+    expiresAt: new Date(found.invite.exp).toISOString(),
+  };
+  if (found.invite.kind === 'reset') {
+    var target = users[found.invite.userId];
+    if (!target || target.removed) throw inviteInvalid_();
+    out.name = target.name;
+    out.email = target.email;
+  }
+  return out;
+}
+
+function authAccept_(body) {
+  var found = findInvite_(body.code);
+  var users = loadUsers_();
+  var user;
+  if (found.invite.kind === 'reset') {
+    user = users[found.invite.userId];
+    if (!user || user.removed) throw inviteInvalid_();
+    checkPassword_(body.password);
+    setPassword_(user, body.password);
+  } else {
+    var name = cleanName_(body.name);
+    var email = cleanEmail_(body.email);
+    checkPassword_(body.password);
+    var existing = findByEmail_(users, email);
+    if (existing && !existing.removed) {
+      throw apiError_('EMAIL_TAKEN', 'Já existe uma conta com este e-mail. Entre com ela em vez de usar o convite.');
+    }
+    if (existing) {
+      // Pessoa removida antes e convidada de novo: mesma conta, lançamentos continuam dela.
+      user = existing;
+      user.removed = false;
+      user.name = name;
+      user.role = 'member';
+      setPassword_(user, body.password);
+    } else {
+      if (activeCount_(users) >= MAX_PEOPLE) throw apiError_('TOO_MANY_PEOPLE', 'Esta planilha já tem o máximo de ' + MAX_PEOPLE + ' pessoas.');
+      user = newUser_(name, email, body.password, 'member');
+      users[user.id] = user;
+    }
+  }
+  delete found.invites[found.key];
+  saveInvites_(found.invites);
+  saveUsers_(users);
+  return sessionResponse_(user, users);
+}
+
+function authRecover_(body) {
+  checkSetupKey_(body.setupKey);
+  var users = loadUsers_();
+  var user = findByEmail_(users, normalizeEmail_(body.email));
+  if (!user || user.removed) throw apiError_('NO_ACCOUNT', 'Não há conta com este e-mail nesta planilha.');
+  checkPassword_(body.password);
+  setPassword_(user, body.password);
+  saveUsers_(users);
+  return sessionResponse_(user, users);
+}
+
+function changePassword_(sessionUser, body) {
+  var users = loadUsers_();
+  var user = users[sessionUser.id];
+  var key = 'login:' + hashText_(user.email);
+  throttle_(key, 5, 'Muitas tentativas. Espere 15 minutos e tente de novo.');
+  if (!verifyPassword_(user, String(body.current || ''))) {
+    registerFailure_(key, 900);
+    throw apiError_('BAD_LOGIN', 'A senha atual está incorreta.');
+  }
+  checkPassword_(body.password);
+  setPassword_(user, body.password);
+  saveUsers_(users);
+  return sessionResponse_(user, users);
+}
+
+function peopleList_(user, users) {
+  var out = { people: peopleFor_(users, user) };
+  if (user.role === 'owner') out.invites = pendingInvites_(loadInvites_(), users);
+  return out;
+}
+
+function peopleInvite_(user) {
+  requireOwner_(user);
+  var users = loadUsers_();
+  if (activeCount_(users) >= MAX_PEOPLE) throw apiError_('TOO_MANY_PEOPLE', 'Esta planilha já tem o máximo de ' + MAX_PEOPLE + ' pessoas.');
+  var invites = loadInvites_();
+  if (Object.keys(invites).length >= MAX_PENDING_INVITES) {
+    throw apiError_('TOO_MANY_INVITES', 'Há convites demais pendentes. Cancele alguns antes de criar outro.');
+  }
+  return createInvite_(invites, users, { kind: 'invite', createdBy: user.id });
+}
+
+function peopleResetLink_(user, body) {
+  requireOwner_(user);
+  var users = loadUsers_();
+  var target = users[String(body.userId || '')];
+  if (!target || target.removed) throw apiError_('NOT_FOUND', 'Pessoa não encontrada.');
+  if (target.id === user.id) throw apiError_('BAD_REQUEST', 'Para a sua própria conta, use "Trocar senha".');
+  var invites = loadInvites_();
+  dropInvitesFor_(invites, target.id);
+  return createInvite_(invites, users, { kind: 'reset', userId: target.id, createdBy: user.id });
+}
+
+function peopleRemove_(user, body) {
+  requireOwner_(user);
+  var users = loadUsers_();
+  var target = users[String(body.userId || '')];
+  if (!target || target.removed) throw apiError_('NOT_FOUND', 'Pessoa não encontrada.');
+  if (target.role === 'owner') throw apiError_('BAD_REQUEST', 'A conta do dono não pode ser removida.');
+  // Guarda nome e e-mail (os lançamentos continuam mostrando quem fez); apaga a senha.
+  target.removed = true;
+  target.ver = (Number(target.ver) || 1) + 1;
+  target.hash = '';
+  target.salt = '';
+  saveUsers_(users);
+  var invites = loadInvites_();
+  if (dropInvitesFor_(invites, target.id)) saveInvites_(invites);
+  return peopleList_(user, users);
+}
+
+function peopleCancelInvite_(user, body) {
+  requireOwner_(user);
+  var invites = loadInvites_();
+  var id = String(body.id || '');
+  if (Object.prototype.hasOwnProperty.call(invites, id)) {
+    delete invites[id];
+    saveInvites_(invites);
+  }
+  return peopleList_(user, loadUsers_());
+}
+
+/* ── Sessões ─────────────────────────────────────────────────── */
+
+function issueSession_(user) {
+  var exp = (Date.now() + SESSION_DAYS * DAY_MS).toString(36);
+  var payload = 'v1.' + user.id + '.' + (Number(user.ver) || 1) + '.' + exp;
+  return payload + '.' + sign_(payload);
+}
+
+function requireSession_(token) {
+  var parts = typeof token === 'string' ? token.split('.') : [];
+  if (parts.length !== 5 || parts[0] !== 'v1') throw sessionExpired_();
+  var payload = parts.slice(0, 4).join('.');
+  if (!safeEqual_(sign_(payload), parts[4])) throw sessionExpired_();
+  var exp = parseInt(parts[3], 36);
+  if (!(exp > Date.now())) throw sessionExpired_();
+  var users = loadUsers_();
+  var user = Object.prototype.hasOwnProperty.call(users, parts[1]) ? users[parts[1]] : null;
+  if (!user || user.removed || String(Number(user.ver) || 1) !== parts[2]) throw sessionExpired_();
+  var renewAt = (SESSION_DAYS - SESSION_RENEW_AFTER_DAYS) * DAY_MS;
+  return { user: user, users: users, renewed: exp - Date.now() < renewAt ? issueSession_(user) : null };
+}
+
+function sessionResponse_(user, users) {
+  return { session: issueSession_(user), user: publicUser_(user), people: peopleFor_(users, user) };
+}
+
+function sign_(payload) {
+  var bytes = Utilities.computeHmacSha256Signature(payload, secret_(), Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, '');
+}
+
+function secret_() {
+  var props = PropertiesService.getScriptProperties();
+  var secret = props.getProperty(SECRET_PROPERTY);
+  if (!secret) {
+    secret = randomCode_(48);
+    props.setProperty(SECRET_PROPERTY, secret);
+  }
+  return secret;
+}
+
+function sessionExpired_() {
+  return apiError_('UNAUTHORIZED', 'Sua sessão expirou. Entre de novo.');
+}
+
+/* ── Pessoas ─────────────────────────────────────────────────── */
+
+function newUser_(name, email, password, role) {
+  var user = {
+    id: 'u' + Utilities.getUuid().replace(/-/g, '').slice(0, 12),
+    name: name,
+    email: email,
+    role: role,
+    ver: 0,
+    createdAt: new Date().toISOString(),
+  };
+  setPassword_(user, password);
+  return user;
+}
+
+/** Nova senha: novo sal e nova versão (as outras sessões caem). */
+function setPassword_(user, password) {
+  user.salt = randomCode_(24);
+  user.iter = PASSWORD_ITERATIONS;
+  user.hash = hashPassword_(String(password), user.salt, user.iter);
+  user.ver = (Number(user.ver) || 0) + 1;
+}
+
+function verifyPassword_(user, password) {
+  if (!user.hash || !user.salt) return false;
+  return safeEqual_(hashPassword_(password, user.salt, Number(user.iter) || PASSWORD_ITERATIONS), user.hash);
+}
+
+/** PBKDF2-HMAC-SHA256 com 32 bytes de saída (um bloco). */
+function hashPassword_(password, salt, iterations) {
+  var key = Utilities.newBlob(String(password)).getBytes();
+  var u = Utilities.computeHmacSha256Signature(Utilities.newBlob(String(salt)).getBytes().concat([0, 0, 0, 1]), key);
+  var out = u.slice();
+  for (var i = 1; i < iterations; i++) {
+    u = Utilities.computeHmacSha256Signature(u, key);
+    for (var j = 0; j < out.length; j++) out[j] ^= u[j];
+  }
+  return Utilities.base64Encode(out);
+}
+
+function publicUser_(user) {
+  return { id: user.id, name: user.name, email: user.email, role: user.role };
+}
+
+/** Lista de pessoas para o app (e-mails só para o dono). */
+function peopleFor_(users, viewer) {
+  users = users || {};
+  return Object.keys(users).map(function (id) {
+    var u = users[id];
+    var p = { id: u.id, name: u.name, role: u.role, removed: u.removed === true };
+    if (viewer && (viewer.role === 'owner' || viewer.id === u.id)) p.email = u.email;
+    return p;
+  }).sort(function (a, b) {
+    if (a.role !== b.role) return a.role === 'owner' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+function ownerOf_(users) {
+  var ids = Object.keys(users || {});
+  for (var i = 0; i < ids.length; i++) {
+    if (users[ids[i]].role === 'owner' && !users[ids[i]].removed) return users[ids[i]];
+  }
+  return null;
+}
+
+function activeCount_(users) {
+  return Object.keys(users).filter(function (id) { return !users[id].removed; }).length;
+}
+
+function findByEmail_(users, email) {
+  if (!email) return null;
+  var ids = Object.keys(users);
+  for (var i = 0; i < ids.length; i++) {
+    if (users[ids[i]].email === email) return users[ids[i]];
+  }
+  return null;
+}
+
+function requireOwner_(user) {
+  if (user.role !== 'owner') throw apiError_('FORBIDDEN', 'Só o dono da planilha pode fazer isso.');
+}
+
+function loadUsers_() {
+  return readJsonProperty_(USERS_PROPERTY);
+}
+
+function saveUsers_(users) {
+  writeJsonProperty_(USERS_PROPERTY, users);
+}
+
+/* ── Convites ────────────────────────────────────────────────── */
+
+function createInvite_(invites, users, data) {
+  var code = randomCode_(32);
+  var invite = { kind: data.kind, createdBy: data.createdBy, createdAt: new Date().toISOString(), exp: Date.now() + INVITE_DAYS * DAY_MS };
+  if (data.userId) invite.userId = data.userId;
+  invites[hashText_(code)] = invite;
+  saveInvites_(invites);
+  return { code: code, expiresAt: new Date(invite.exp).toISOString(), invites: pendingInvites_(invites, users) };
+}
+
+/** Acha um convite válido pelo código (e descarta os vencidos). */
+function findInvite_(code) {
+  throttle_('invite', 30, 'Muitas tentativas. Espere 15 minutos e tente de novo.');
+  var invites = loadInvites_();
+  var key = hashText_(String(code || '').trim());
+  var invite = Object.prototype.hasOwnProperty.call(invites, key) ? invites[key] : null;
+  if (!invite || !(invite.exp > Date.now())) {
+    registerFailure_('invite', 900);
+    throw inviteInvalid_();
+  }
+  return { key: key, invite: invite, invites: invites };
+}
+
+function pendingInvites_(invites, users) {
+  return Object.keys(invites).map(function (id) {
+    var inv = invites[id];
+    var target = inv.userId && users[inv.userId];
+    return { id: id, kind: inv.kind, createdAt: inv.createdAt, expiresAt: new Date(inv.exp).toISOString(), name: target ? target.name : '' };
+  }).sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : 1; });
+}
+
+/** Remove links de redefinir senha de uma pessoa. Retorna true se mudou algo. */
+function dropInvitesFor_(invites, userId) {
+  var changed = false;
+  Object.keys(invites).forEach(function (id) {
+    if (invites[id].userId === userId) {
+      delete invites[id];
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function loadInvites_() {
+  var invites = readJsonProperty_(INVITES_PROPERTY);
+  var now = Date.now();
+  Object.keys(invites).forEach(function (id) {
+    if (!(invites[id].exp > now)) delete invites[id];
+  });
+  return invites;
+}
+
+function saveInvites_(invites) {
+  writeJsonProperty_(INVITES_PROPERTY, invites);
+}
+
+function inviteInvalid_() {
+  return apiError_('INVITE_INVALID', 'Este link não vale mais: expirou ou já foi usado. Peça um novo.');
+}
+
+/* ── Chave de configuração ───────────────────────────────────── */
+
+function getSetupKey_() {
+  return PropertiesService.getScriptProperties().getProperty(SETUP_KEY_PROPERTY) || '';
+}
+
+function checkSetupKey_(key) {
+  var expected = getSetupKey_();
+  if (!expected) {
+    throw apiError_('NO_SETUP_KEY', 'O script ainda não tem chave de configuração. No editor do Apps Script, escolha a função setup e clique em ▶ Executar.');
+  }
+  throttle_('setup', 10, 'Muitas tentativas com a chave errada. Espere uma hora e tente de novo.');
+  if (!safeEqual_(normalizeKey_(key), normalizeKey_(expected))) {
+    registerFailure_('setup', 3600);
+    Utilities.sleep(300);
+    throw apiError_('BAD_SETUP_KEY', 'Chave de configuração incorreta. Rode a função setup no Apps Script para vê-la de novo.');
+  }
+}
+
+function normalizeKey_(key) {
+  return String(key || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/** "ABCDEFGH…" → "ABCD-EFGH-…" */
+function formatSetupKey_(raw) {
+  return raw.match(/.{1,4}/g).join('-');
+}
+
+/* ── Validação ───────────────────────────────────────────────── */
+
+function cleanName_(name) {
+  var s = String(name || '').replace(/\s+/g, ' ').trim();
+  if (!s) throw apiError_('BAD_REQUEST', 'Informe seu nome.');
+  if (s.length > 40) throw apiError_('BAD_REQUEST', 'Nome muito longo (máximo de 40 letras).');
+  return s;
+}
+
+function normalizeEmail_(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function cleanEmail_(email) {
+  var s = normalizeEmail_(email);
+  if (s.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) throw apiError_('BAD_REQUEST', 'E-mail inválido.');
+  return s;
+}
+
+function checkPassword_(password) {
+  var s = typeof password === 'string' ? password : '';
+  if (s.length < MIN_PASSWORD_LENGTH) {
+    throw apiError_('WEAK_PASSWORD', 'A senha precisa ter pelo menos ' + MIN_PASSWORD_LENGTH + ' caracteres.');
+  }
+  if (s.length > 200) throw apiError_('WEAK_PASSWORD', 'Senha longa demais.');
+}
+
+/* ── Limite de tentativas (CacheService) ─────────────────────── */
+
+function attempts_(key) {
+  return Number(CacheService.getScriptCache().get('tries:' + key)) || 0;
+}
+
+function throttle_(key, limit, message) {
+  if (attempts_(key) >= limit) throw apiError_('TOO_MANY_ATTEMPTS', message);
+}
+
+function registerFailure_(key, seconds) {
+  CacheService.getScriptCache().put('tries:' + key, String(attempts_(key) + 1), seconds);
+}
+
+function clearFailures_(key) {
+  CacheService.getScriptCache().remove('tries:' + key);
+}
+
+/* ── Aleatoriedade, hash e propriedades ──────────────────────── */
+
+/** Código aleatório com letras e números fáceis de ler (sem 0/O, 1/I). */
+function randomCode_(length) {
+  var out = '';
+  while (out.length < length) {
+    var seed = Utilities.getUuid() + Utilities.getUuid() + Date.now() + Math.random();
+    var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed, Utilities.Charset.UTF_8);
+    for (var i = 0; i < bytes.length && out.length < length; i++) out += CODE_ALPHABET.charAt(bytes[i] & 31);
+  }
+  return out;
+}
+
+function hashText_(text) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(text), Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(bytes).replace(/=+$/, '');
+}
+
+function readJsonProperty_(name) {
+  var raw = PropertiesService.getScriptProperties().getProperty(name);
+  if (!raw) return {};
+  try {
+    var parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (err) {
+    console.error('Propriedade ' + name + ' corrompida: ' + err);
+    return {};
+  }
+}
+
+function writeJsonProperty_(name, value) {
+  PropertiesService.getScriptProperties().setProperty(name, JSON.stringify(value));
 }
 
 /* ════════════════════════════════════════════════════════════════
@@ -353,7 +929,7 @@ function onEdit(e) {
 
 function createContext_() {
   var ss = SpreadsheetApp.getActive();
-  return { ss: ss, tz: ss.getSpreadsheetTimeZone() || 'America/Sao_Paulo', tables: {}, categories: null };
+  return { ss: ss, tz: ss.getSpreadsheetTimeZone() || 'America/Sao_Paulo', tables: {}, categories: null, users: loadUsers_() };
 }
 
 function loadTable_(ctx, table) {
@@ -438,7 +1014,7 @@ function numberFormat_(type) {
     case 'date': return FMT_DATE;
     case 'money': return FMT_MONEY;
     case 'int': return FMT_INT;
-    case 'text': case 'catId': case 'installment': case 'month': return FMT_TEXT;
+    case 'text': case 'catId': case 'authorId': case 'installment': case 'month': return FMT_TEXT;
     default: return null;
   }
 }
@@ -606,6 +1182,11 @@ function toCell_(col, rec, ctx) {
       return escapeFormula_(cat ? cat.name : String(v || ''));
     }
     case 'catId': return String(v || '');
+    case 'authorName': {
+      var person = ctx.users && ctx.users[v];
+      return escapeFormula_(person ? person.name : '');
+    }
+    case 'authorId': return String(v || '');
     case 'installment':
       return rec.installmentIndex && rec.installmentTotal ? rec.installmentIndex + '/' + rec.installmentTotal : '';
     default: return v === undefined ? '' : v;
@@ -618,12 +1199,16 @@ function fromRow_(st, row, ctx) {
   var rec = {};
   var catName = '';
   var catId = '';
+  var authorName = '';
+  var authorId = '';
   st.def.columns.forEach(function (col) {
     var c = st.colIndex[col.h];
     var v = c === undefined ? '' : row[c];
     switch (col.t) {
       case 'catName': catName = String(v || ''); return;
       case 'catId': catId = String(v || '').trim(); return;
+      case 'authorName': authorName = String(v || ''); return;
+      case 'authorId': authorId = String(v || '').trim(); return;
       case 'installment': {
         var parts = parseInstallment_(v);
         rec.installmentIndex = parts ? parts[0] : null;
@@ -644,6 +1229,7 @@ function fromRow_(st, row, ctx) {
   if (!rec.createdAt) rec.createdAt = rec.updatedAt || new Date(0).toISOString();
   if (!rec.updatedAt) rec.updatedAt = rec.createdAt;
   if (st.table === 'transactions') {
+    rec.authorId = resolveAuthorId_(ctx, authorName, authorId);
     if (!rec.date) rec.date = isoDateOf_(rec.createdAt, ctx.tz);
     rec.groupId = rec.groupId || null;
     rec.recurringId = rec.recurringId || null;
@@ -689,6 +1275,26 @@ function resolveCategoryId_(ctx, name, id) {
     }
   }
   return id || DEFAULT_CATEGORY_ID;
+}
+
+/**
+ * Autor do lançamento: o id técnico, a não ser que alguém tenha trocado o
+ * nome na coluna "Quem". Linhas digitadas na planilha sem autor ficam com o
+ * dono (só ele tem acesso direto à planilha).
+ */
+function resolveAuthorId_(ctx, name, id) {
+  var users = ctx.users || {};
+  var key = normalize_(name);
+  if (id && users[id] && (!key || normalize_(users[id].name) === key)) return id;
+  if (key) {
+    var ids = Object.keys(users);
+    for (var i = 0; i < ids.length; i++) {
+      if (!users[ids[i]].removed && normalize_(users[ids[i]].name) === key) return ids[i];
+    }
+  }
+  if (id) return id;
+  var owner = ownerOf_(users);
+  return owner ? owner.id : '';
 }
 
 function categoriesByName_(ss) {
@@ -739,20 +1345,9 @@ function apiError_(code, message) {
   return err;
 }
 
-function checkToken_(token) {
-  var expected = PropertiesService.getScriptProperties().getProperty(TOKEN_PROPERTY);
-  if (!expected) {
-    throw apiError_('NO_TOKEN_CONFIGURED', 'Defina a propriedade TOKEN nas configurações do projeto do Apps Script.');
-  }
-  if (typeof token !== 'string' || !safeEqual_(token, expected)) {
-    Utilities.sleep(400); // atrasa tentativas de adivinhar o token
-    throw apiError_('UNAUTHORIZED', 'Token inválido.');
-  }
-}
-
 /** Comparação em tempo constante. */
 function safeEqual_(a, b) {
-  if (a.length !== b.length) return false;
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
   var diff = 0;
   for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
@@ -797,10 +1392,10 @@ function setCell_(st, row, header, value) {
   if (c !== undefined) row[c] = value;
 }
 
-/** A linha tem conteúdo digitado? (Tipo e caixas de seleção sozinhos não contam.) */
+/** A linha tem conteúdo digitado? (Tipo, Quem e caixas de seleção sozinhos não contam.) */
 function rowHasHumanData_(st, row) {
   return st.def.columns.some(function (col) {
-    if (col.tech || col.t === 'txType' || col.t === 'bool') return false;
+    if (col.tech || col.t === 'txType' || col.t === 'bool' || col.t === 'authorName') return false;
     var c = st.colIndex[col.h];
     return c !== undefined && row[c] !== '' && row[c] !== null && row[c] !== false;
   });

@@ -8,6 +8,7 @@ export function useSyncState(): SyncState {
 
 export type SyncIndicator =
   | { kind: 'local' }
+  | { kind: 'signedOut'; expired: boolean; pending: number }
   | { kind: 'synced'; lastSyncAt: string | null }
   | { kind: 'pending'; pending: number }
   | { kind: 'syncing'; pending: number }
@@ -21,6 +22,8 @@ export function useSyncIndicator(): SyncIndicator {
   switch (s.phase) {
     case 'unconfigured':
       return { kind: 'local' }
+    case 'signedOut':
+      return { kind: 'signedOut', expired: s.error?.code === 'UNAUTHORIZED', pending }
     case 'syncing':
       return { kind: 'syncing', pending }
     case 'offline':

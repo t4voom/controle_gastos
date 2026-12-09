@@ -2,20 +2,25 @@ import { ExternalLink, Monitor, Moon, ShieldCheck, Sun, WifiOff } from 'lucide-r
 import { PageHeader } from '@/components/app/page-header'
 import { Card, CardTitle } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
+import { AccountSection } from '@/features/account/AccountSection'
+import { PeopleSection } from '@/features/account/PeopleSection'
 import { REPO_URL, SETUP_GUIDE_URL } from '@/lib/links'
 import { useTheme } from '@/lib/theme'
+import { isSignedIn } from '@/sync/config'
+import { useSheetsConfig } from '@/sync/useConfig'
 import { DataSection } from './DataSection'
-import { SheetsSection } from './SheetsSection'
 
 export default function SettingsPage() {
   const { pref, setTheme } = useTheme()
+  const config = useSheetsConfig()
 
   return (
     <>
       <PageHeader title="Configurações" />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2 md:items-start md:gap-4">
-        <div className="md:row-span-3">
-          <SheetsSection />
+        <div className="space-y-3 md:row-span-3 md:space-y-4">
+          <AccountSection />
+          {isSignedIn(config) && <PeopleSection me={config.user} />}
         </div>
 
         <Card>
@@ -43,7 +48,7 @@ export default function SettingsPage() {
             </li>
             <li className="flex gap-3">
               <ShieldCheck className="mt-0.5 size-4 shrink-0 text-fg-subtle" />
-              A URL e o token da planilha ficam só neste aparelho. Seus dados vão direto para a sua planilha, sem servidor no meio.
+              Seus dados vão direto para a sua planilha, sem servidor no meio. A senha não fica guardada no aparelho, só uma sessão que a planilha pode revogar.
             </li>
           </ul>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 text-small">
