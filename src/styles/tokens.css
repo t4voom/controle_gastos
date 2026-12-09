@@ -1,0 +1,120 @@
+/*
+ * ─────────────────────────────────────────────────────────────
+ *  DESIGN TOKENS — fonte única de verdade do visual do app.
+ *  Toda cor, raio, sombra e tipografia vem daqui.
+ *  O Tailwind lê estes valores em src/index.css (@theme).
+ * ─────────────────────────────────────────────────────────────
+ *
+ *  Cores (semânticas, nunca use hex solto nos componentes)
+ *    bg            fundo da página (quase preto)
+ *    bg-elevated   camada 1 (cards)
+ *    surface       camada 2 (campos, chips, itens pressionados)
+ *    surface-2     camada 3 (hover / selecionado)
+ *    line          bordas finas translúcidas
+ *    fg / fg-muted / fg-subtle   texto
+ *    accent        violeta — SÓ para ação principal e destaques
+ *    income        entradas (verde-esmeralda)
+ *    expense       valores de gasto em destaque (rosa)
+ *    warning       orçamento a partir de 80%
+ *    danger        orçamento estourado / ações destrutivas
+ *
+ *  Espaçamento: escala de 4px do Tailwind (1 = 4px).
+ *    Padrões: padding de card 5 (20px) · gap entre cards 3 (12px)
+ *             margem lateral da página 4 (16px) · seções 6 (24px)
+ *
+ *  Raios: sm 12 · md 16 · lg 20 · xl 28 · 2xl 36 · full
+ *    card = xl · campo = lg · chip/botão pequeno = full · sheet = 2xl
+ *
+ *  Tipografia (Geist Variable, números tabulares em valores)
+ *    display  44/1.0  600  -0.04em   saldo principal
+ *    h1       28/1.1  600  -0.03em   título de tela
+ *    h2       20/1.2  600  -0.02em   título de card
+ *    body     15/1.45 400
+ *    small    13/1.4  500
+ *    caption  11/1.3  500  +0.04em  uppercase — rótulos
+ */
+
+:root,
+.dark {
+  color-scheme: dark;
+
+  --bg: #09090b;
+  --bg-elevated: #111114;
+  --surface: #18181c;
+  --surface-2: #222228;
+  --line: rgb(255 255 255 / 0.07);
+  --line-strong: rgb(255 255 255 / 0.13);
+  --glass: rgb(20 20 24 / 0.62);
+  --glass-line: rgb(255 255 255 / 0.09);
+
+  --fg: #f7f7f8;
+  --fg-muted: #a1a1aa;
+  --fg-subtle: #6b6b76;
+
+  --accent: #7c5cff;
+  --accent-strong: #6a47ff;
+  --accent-soft: rgb(124 92 255 / 0.16);
+  --accent-fg: #ffffff;
+  --accent-glow: rgb(124 92 255 / 0.45);
+
+  --income: #34d399;
+  --income-soft: rgb(52 211 153 / 0.14);
+  --expense: #fb7185;
+  --expense-soft: rgb(251 113 133 / 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgb(251 191 36 / 0.16);
+  --danger: #f43f5e;
+  --danger-soft: rgb(244 63 94 / 0.16);
+
+  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 12px 32px -16px rgb(0 0 0 / 0.7);
+  --shadow-float: 0 1px 0 0 rgb(255 255 255 / 0.06) inset, 0 20px 50px -12px rgb(0 0 0 / 0.75);
+  --shadow-accent: 0 10px 30px -10px var(--accent-glow);
+
+  --hero-gradient: radial-gradient(120% 140% at 0% 0%, rgb(124 92 255 / 0.34) 0%, rgb(124 92 255 / 0.08) 38%, transparent 70%),
+    radial-gradient(90% 120% at 100% 100%, rgb(52 211 153 / 0.10) 0%, transparent 60%);
+  --page-glow: radial-gradient(60% 40% at 50% -10%, rgb(124 92 255 / 0.14), transparent 70%);
+  --skeleton: rgb(255 255 255 / 0.05);
+  --skeleton-shine: rgb(255 255 255 / 0.09);
+}
+
+.light {
+  color-scheme: light;
+
+  --bg: #f6f6f8;
+  --bg-elevated: #ffffff;
+  --surface: #f0f0f3;
+  --surface-2: #e7e7ec;
+  --line: rgb(10 10 20 / 0.07);
+  --line-strong: rgb(10 10 20 / 0.12);
+  --glass: rgb(255 255 255 / 0.72);
+  --glass-line: rgb(10 10 20 / 0.08);
+
+  --fg: #0b0b0f;
+  --fg-muted: #5b5b66;
+  --fg-subtle: #8e8e99;
+
+  --accent: #6a47ff;
+  --accent-strong: #5a36f5;
+  --accent-soft: rgb(106 71 255 / 0.1);
+  --accent-fg: #ffffff;
+  --accent-glow: rgb(106 71 255 / 0.35);
+
+  --income: #059669;
+  --income-soft: rgb(5 150 105 / 0.1);
+  --expense: #e11d48;
+  --expense-soft: rgb(225 29 72 / 0.08);
+  --warning: #d97706;
+  --warning-soft: rgb(217 119 6 / 0.12);
+  --danger: #e11d48;
+  --danger-soft: rgb(225 29 72 / 0.1);
+
+  --shadow-card: 0 1px 2px 0 rgb(10 10 20 / 0.04), 0 12px 32px -18px rgb(10 10 20 / 0.18);
+  --shadow-float: 0 1px 2px 0 rgb(10 10 20 / 0.05), 0 20px 50px -16px rgb(10 10 20 / 0.28);
+  --shadow-accent: 0 10px 30px -12px var(--accent-glow);
+
+  --hero-gradient: radial-gradient(120% 140% at 0% 0%, rgb(106 71 255 / 0.16) 0%, rgb(106 71 255 / 0.04) 40%, transparent 70%),
+    radial-gradient(90% 120% at 100% 100%, rgb(5 150 105 / 0.08) 0%, transparent 60%);
+  --page-glow: radial-gradient(60% 40% at 50% -10%, rgb(106 71 255 / 0.08), transparent 70%);
+  --skeleton: rgb(10 10 20 / 0.05);
+  --skeleton-shine: rgb(10 10 20 / 0.09);
+}
