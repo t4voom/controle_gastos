@@ -65,7 +65,7 @@ cadastro só por convite do administrador.
 - **Login com convite.** O app abre na tela de entrar (e-mail e senha). A primeira conta é a do
   administrador, que convida as outras pessoas por um link (vale 7 dias, uso único, até 10 contas). Cada
   pessoa só vê e altera os próprios dados: quem garante isso é o banco (Row Level Security), não o app.
-  Esqueceu a senha? Chega um código por e-mail.
+  Esqueceu a senha? Chega um link por e-mail.
 - **Instalável (PWA).** Ícone próprio, tela cheia e abre instantaneamente.
 
 ## Como rodar no computador
@@ -103,8 +103,7 @@ Siga o passo a passo em **[SETUP-SUPABASE.md](SETUP-SUPABASE.md)**. São uns 15 
 1. Criar o projeto no Supabase (região São Paulo).
 2. No **SQL Editor**, colar [`supabase/schema.sql`](supabase/schema.sql) com o seu e-mail no lugar de
    `SEU_EMAIL_AQUI` e clicar em **Run**.
-3. Em **Authentication**: e-mail ligado, "Confirm email" desligado, URL do site e o modelo do e-mail de
-   nova senha (com o código).
+3. Em **Authentication**: e-mail ligado, "Confirm email" desligado e a URL do site.
 4. Guardar a **Project URL** e a **chave anon/publishable** nos secrets `SUPABASE_URL` e
    `SUPABASE_ANON_KEY` do GitHub e publicar de novo.
 5. Abrir o app e criar a conta de administrador com o mesmo e-mail do passo 2.

@@ -1,6 +1,6 @@
 # Ligar o app ao Supabase
 
-Uns 15 minutos, sem programar. No fim, o app abre na tela de **Entrar**, os dados de cada pessoa ficam
+Uns 10 minutos, sem programar. No fim, o app abre na tela de **Entrar**, os dados de cada pessoa ficam
 salvos na nuvem (e só ela vê) e você, como administrador, convida até 9 pessoas.
 
 > Os nomes dos menus do Supabase mudam de vez em quando. Se algo não estiver exatamente onde está escrito,
@@ -47,34 +47,19 @@ Em **Authentication › URL Configuration**:
    - `http://localhost:5173/controle_gastos/` (só se for rodar no computador)
 3. **Save**.
 
-## 4. E-mail de "esqueci a senha" (com código)
+## 4. E-mail de "esqueci a senha"
 
-O link do e-mail só funciona no mesmo navegador em que a pessoa pediu (no celular, o app instalado e o
-navegador são "navegadores" diferentes). Por isso o app pede um **código**, que funciona em qualquer lugar.
+Não precisa mexer: o e-mail padrão do Supabase já funciona. A pessoa toca em **Esqueci a senha**, recebe
+o e-mail e abre o link **no mesmo aparelho e navegador em que pediu** (no iPhone, o app instalado e o
+Safari contam como navegadores diferentes: peça pelo Safari e abra o link no Safari).
 
-Em **Authentication › Emails › Templates › Reset Password** (pode aparecer como *Reset password*):
+> **Opcional (código de 6 dígitos):** com um servidor de e-mail próprio (**Authentication › Emails ›
+> Set up SMTP**, por exemplo o Gmail com "senha de app" ou o Resend), dá para editar o modelo
+> **Reset password** e incluir `{{ .Token }}`. Aí o e-mail traz um código que funciona em qualquer
+> aparelho, e o app já tem o campo para digitar.
 
-**Subject:**
-
-```
-Seu código para criar uma nova senha
-```
-
-**Body** (apague o que estiver lá e cole):
-
-```html
-<h2>Controle de Gastos · nova senha</h2>
-<p>Seu código:</p>
-<p style="font-size:28px;font-weight:bold;letter-spacing:6px">{{ .Token }}</p>
-<p>Digite o código no app, na tela "Nova senha".</p>
-<p>Ou, neste mesmo aparelho e navegador, <a href="{{ .ConfirmationURL }}">toque aqui para criar a senha</a>.</p>
-<p>Se não foi você que pediu, ignore este e-mail: sua senha continua a mesma.</p>
-```
-
-**Save**.
-
-> O Supabase grátis manda poucos e-mails por hora. Para até 10 pessoas é suficiente; se aparecer
-> "Muitas tentativas", é só esperar um pouco.
+> O Supabase sem SMTP próprio manda poucos e-mails por hora. Para até 10 pessoas é suficiente; se
+> aparecer "Muitas tentativas", é só esperar um pouco.
 
 ## 5. Chaves do app (secrets do GitHub)
 
@@ -127,9 +112,14 @@ que ser igual ao do SQL. Errou no SQL? Rode o `schema.sql` de novo com o e-mail 
 **O app abriu sem pedir login** — os secrets não chegaram no site. Confira os nomes exatos
 (`SUPABASE_URL`, `SUPABASE_ANON_KEY`) e publique com um commit novo (passo 6).
 
-**Esqueci a senha** — na tela de entrar, **Esqueci a senha** › digite o e-mail › use o código que chegar.
-Se o e-mail não chegar, olhe o spam e confira o passo 4. O administrador também pode trocar a senha de
-alguém em **Authentication › Users** no painel do Supabase.
+**Esqueci a senha** — na tela de entrar, **Esqueci a senha** › digite o e-mail › abra o link do e-mail no
+mesmo aparelho e navegador. Se o e-mail não chegar, olhe o spam. Em último caso, o administrador define
+uma senha nova pelo **SQL Editor** (troque o e-mail e a senha):
+
+```sql
+update auth.users set encrypted_password = extensions.crypt('senha-nova-aqui', extensions.gen_salt('bf'))
+where email = 'pessoa@exemplo.com';
+```
 
 **Remover alguém** — **Configurações › Pessoas** › toque na pessoa › **Remover conta**. A conta e todos os
 dados dela são apagados (não tem volta).

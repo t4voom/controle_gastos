@@ -44,7 +44,7 @@ export default function ConnectPage() {
   useEffect(() => {
     let alive = true
     void takeStaleResetLink().then((stale) => {
-      if (alive && stale) setError('Esse link não vale neste navegador (ou já foi usado). Peça um novo e use o código que vem no e-mail.')
+      if (alive && stale) setError('Esse link não vale neste navegador (ou já foi usado). Peça um novo e abra o link no mesmo aparelho e navegador em que pediu.')
     })
     // Banco ainda sem administrador? A tela já abre no "Primeiro acesso".
     if (supabaseConfigured() && !isSignedIn(loadSession())) {
@@ -210,11 +210,11 @@ export default function ConnectPage() {
       {step === 'forgot' && (
         <form onSubmit={onForgot}>
           <Card className="space-y-4">
-            <p className="text-body text-fg-muted">Digite o e-mail da sua conta. Vamos mandar um código para você criar uma senha nova.</p>
+            <p className="text-body text-fg-muted">Digite o e-mail da sua conta. Vamos mandar um link para você criar uma senha nova.</p>
             <EmailField value={email} onChange={setEmail} error={emailError} />
             <ErrorNote message={error} />
             <Button type="submit" size="lg" block disabled={busy}>
-              {busy ? <LoaderCircle className="animate-spin" /> : <MailCheck />} Enviar código
+              {busy ? <LoaderCircle className="animate-spin" /> : <MailCheck />} Enviar e-mail
             </Button>
             <BackLink onClick={() => goTo('login')}>Voltar para entrar</BackLink>
           </Card>
@@ -224,10 +224,20 @@ export default function ConnectPage() {
       {step === 'code' && (
         <form onSubmit={onCode}>
           <Card className="space-y-4">
-            <p className="text-body text-fg-muted">
-              Se existe uma conta com <strong className="text-fg">{email.trim()}</strong>, chegou um e-mail com o código (olhe também o spam).
-            </p>
-            <Field label="Código do e-mail" error={tried && cleanCode.length < 6 ? 'Digite o código que chegou no e-mail.' : null}>
+            <div className="flex gap-3">
+              <MailCheck className="mt-0.5 size-5 shrink-0 text-accent" />
+              <div className="space-y-2 text-body text-fg-muted">
+                <p>
+                  Se existe uma conta com <strong className="text-fg">{email.trim()}</strong>, chegou um e-mail (olhe também o spam).
+                </p>
+                <p>
+                  Toque no link <strong className="text-fg">Reset password</strong> <strong className="text-fg">neste mesmo aparelho e navegador</strong>: o
+                  app abre direto na tela de nova senha.
+                </p>
+              </div>
+            </div>
+            <p className="border-t border-line pt-4 text-small text-fg-subtle">O e-mail trouxe um código? Digite aqui:</p>
+            <Field label="Código do e-mail" error={tried && cleanCode.length < 6 ? 'Digite o código que chegou no e-mail (ou use o link).' : null}>
               {(id) => (
                 <div className="relative">
                   <KeyRound className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-fg-subtle" />
