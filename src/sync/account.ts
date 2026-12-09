@@ -1,7 +1,7 @@
 /**
  * Entrar e sair da conta da planilha neste aparelho.
  */
-import { wipeLocalData } from '@/db/mutations'
+import { adoptStartBalance, wipeLocalData } from '@/db/mutations'
 import type { AuthResult } from './api'
 import { loadConfig, saveConfig } from './config'
 import { savePeople } from './people'
@@ -14,6 +14,7 @@ export interface StartSessionOptions {
 /** Entrou (conta nova, login ou convite): guarda a sessão e já sincroniza. */
 export async function startSession(url: string, auth: AuthResult, opts: StartSessionOptions = {}): Promise<void> {
   if (opts.discardLocal) await wipeLocalData()
+  else await adoptStartBalance(auth.user.id)
   savePeople(auth.people)
   saveConfig({ url: url.trim(), session: auth.session, user: auth.user })
 }

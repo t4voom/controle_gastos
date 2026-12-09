@@ -15,6 +15,9 @@ import { loadSampleData } from '@/db/sample'
 import { resolveCategory } from '@/domain/categories'
 import { compareWithPreviousMonth, dailyAverage, isExpense, lastDays, monthTransactions, sumCents, totals } from '@/domain/stats'
 import { addMonthKey, capitalize, greeting, monthKey, monthLabel, monthRange, todayISO } from '@/lib/dates'
+import { dismissBalanceHint, isBalanceHintDismissed } from '@/features/balance/hint'
+import { StartBalanceSheet } from '@/features/balance/StartBalanceSheet'
+import { useAccountBalance } from '@/features/balance/useAccountBalance'
 import { syncNow } from '@/sync/engine'
 import { spring } from '@/styles/motion'
 import { useTransactionEditor } from '../transactions/TransactionEditor'
@@ -35,6 +38,9 @@ export default function HomePage() {
   const categories = useCategoryMap()
   const { openEdit, deleteWithUndo } = useTransactionEditor()
   const [loadingSample, setLoadingSample] = useState(false)
+  const account = useAccountBalance(today)
+  const [balanceOpen, setBalanceOpen] = useState(false)
+  const [hintDismissed, setHintDismissed] = useState(isBalanceHintDismissed)
 
   const stats = useMemo(() => {
     if (!txs) return undefined
@@ -67,7 +73,18 @@ export default function HomePage() {
         </motion.div>
 
         <motion.div variants={item}>
-          <BalanceCard monthName={monthName} totals={stats?.totals} />
+          <BalanceCard
+            monthName={monthName}
+            totals={stats?.totals}
+            account={account}
+            onAccount={() => setBalanceOpen(true)}
+            showHint={!hintDismissed}
+            onDismissHint={() => {
+              dismissBalanceHint()
+              setHintDismissed(true)
+              toast({ title: 'Tudo bem', description: 'Dá para informar o saldo depois em Configurações.', variant: 'info' })
+            }}
+          />
         </motion.div>
 
         <motion.div variants={item} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 md:gap-4">
@@ -137,6 +154,8 @@ export default function HomePage() {
           </Card>
         </motion.div>
       </motion.div>
+
+      <StartBalanceSheet open={balanceOpen} onClose={() => setBalanceOpen(false)} today={today} current={account?.mine ?? null} shared={account?.shared} />
     </PullToRefresh>
   )
 }

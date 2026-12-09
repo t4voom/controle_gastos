@@ -163,6 +163,19 @@ A aba **Lancamentos** foi feita para ser lida e editada por pessoas:
 - Compartilhar a planilha do Google com a outra pessoa **não é necessário**:
   ela usa tudo pelo app.
 
+### Aba Config
+
+Guarda as preferências do app, uma por linha (**Chave** e **Valor**):
+
+| Chave | O que é |
+|---|---|
+| `monthlyBudgetCents` | Orçamento geral do mês, em centavos. |
+| `saldoInicial:<id da pessoa>` | Ponto de partida do saldo em conta de cada pessoa: valor em centavos, dia e hora em que foi informado. |
+
+Prefira mudar essas coisas pelo app (**Configurações › Saldo em conta** e
+**Orçamentos**). Se editar o saldo à mão e o valor ficar inválido, o app ignora a linha e pede o saldo
+de novo.
+
 ---
 
 ## Atualizando o script (quando o Code.gs mudar)

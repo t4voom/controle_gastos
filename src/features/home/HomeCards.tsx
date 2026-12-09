@@ -1,36 +1,88 @@
 import { motion } from 'framer-motion'
-import { ArrowDownLeft, ArrowUpRight, TrendingDown, TrendingUp } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Landmark, TrendingDown, TrendingUp, X } from 'lucide-react'
 import { useState } from 'react'
 import { Card, CardTitle, Eyebrow } from '@/components/ui/card'
 import { CountUp } from '@/components/ui/count-up'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Comparison, DayPoint, Totals } from '@/domain/stats'
+import type { AccountBalance } from '@/features/balance/useAccountBalance'
 import { cn } from '@/lib/cn'
 import { capitalize, parseISODate, relativeDayLabel, WEEKDAYS_SHORT } from '@/lib/dates'
 import { formatBRL, formatPercent } from '@/lib/format'
 import { ease } from '@/styles/motion'
 
-/* ── Saldo do mês ─────────────────────────────────────────── */
+/* ── Saldo em conta / saldo do mês ─────────────────────── */
 
-export function BalanceCard({ monthName, totals }: { monthName: string; totals: Totals | undefined }) {
+interface BalanceCardProps {
+  monthName: string
+  totals: Totals | undefined
+  /** Saldo em conta (undefined: carregando). */
+  account: AccountBalance | undefined
+  /** Abre o painel para informar ou ajustar o saldo. */
+  onAccount: () => void
+  /** Mostra o convite para informar o saldo (quando ainda não há). */
+  showHint: boolean
+  onDismissHint: () => void
+}
+
+export function BalanceCard({ monthName, totals, account, onAccount, showHint, onDismissHint }: BalanceCardProps) {
+  const mine = account?.mine ?? null
+  const ready = totals !== undefined && account !== undefined
+  const value = mine ? mine.cents : (totals?.balance ?? 0)
   return (
     <Card className="hero-surface relative overflow-hidden border-line-strong p-6">
-      <Eyebrow>Saldo de {monthName}</Eyebrow>
+      <div className="flex items-center justify-between gap-3">
+        <Eyebrow>{mine ? (account?.shared ? 'Seu saldo em conta' : 'Saldo em conta') : `Saldo de ${monthName}`}</Eyebrow>
+        {mine && (
+          <button type="button" onClick={onAccount} className="-my-1.5 -mr-2 rounded-full px-2.5 py-1.5 text-caption font-medium text-accent transition-colors hover:bg-surface">
+            Ajustar
+          </button>
+        )}
+      </div>
       <div className="mt-3 min-h-12">
-        {totals ? (
-          <CountUp
-            value={totals.balance}
-            splitCents
-            className={cn('block text-display', totals.balance < 0 && 'text-expense')}
-          />
+        {ready ? (
+          <CountUp value={value} splitCents className={cn('block text-display', value < 0 && 'text-expense')} />
         ) : (
           <Skeleton className="h-11 w-56" />
         )}
       </div>
+      {mine && totals && (
+        <p className="mt-1 text-small text-fg-subtle">
+          {capitalize(monthName)}:{' '}
+          <span className={cn('tabular font-medium', totals.balance < 0 ? 'text-expense' : totals.balance > 0 ? 'text-income' : 'text-fg-muted')}>{formatBRL(totals.balance, { signed: true })}</span>
+          {account && account.all.length > 1 && (
+            <>
+              {' · '}Juntos: <span className="tabular font-medium text-fg-muted">{formatBRL(account.total)}</span>
+            </>
+          )}
+        </p>
+      )}
       <div className="mt-6 grid grid-cols-2 gap-3">
         <Flow icon={<ArrowDownLeft />} label="Entradas" value={totals?.income} tone="income" />
         <Flow icon={<ArrowUpRight />} label="Gastos" value={totals?.expense} tone="expense" />
       </div>
+      {ready && !mine && showHint && (
+        <div className="mt-3 flex items-center rounded-lg bg-bg/30 backdrop-blur-sm">
+          <button type="button" onClick={onAccount} className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-accent-soft text-accent [&_svg]:size-[18px]">
+              <Landmark />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-small font-medium">Quanto tem na conta hoje?</span>
+              <span className="block text-caption text-fg-subtle">Para acompanhar o saldo</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-fg-subtle" />
+          </button>
+          <button
+            type="button"
+            aria-label="Agora não"
+            onClick={onDismissHint}
+            className="mr-1.5 grid size-9 shrink-0 place-items-center rounded-full text-fg-subtle transition-colors hover:bg-surface hover:text-fg"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
     </Card>
   )
 }

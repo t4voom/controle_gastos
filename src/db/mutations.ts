@@ -4,6 +4,7 @@
  *   2. coloca o registro na fila de sincronização, na MESMA transação;
  *   3. avisa o motor de sync (localChanges).
  */
+import { serializeStartBalance, START_BALANCE_KEY, startBalanceKey, type StartBalance } from '@/domain/balance'
 import { defaultCategories, learnCategory, OUTROS_ID } from '@/domain/categories'
 import type { TransactionDraft } from '@/domain/installments'
 import { dueRecurringTransactions } from '@/domain/recurring'
@@ -193,6 +194,48 @@ export async function setSetting(key: string, value: string): Promise<void> {
     ? { ...existing, value, deleted: false, updatedAt: nowISO() }
     : (stampNew({ id: key, value }) as Setting)
   await putAndQueue('settings', [record])
+}
+
+/** Remove uma preferência (soft delete, para a exclusão chegar à planilha). */
+export async function deleteSetting(key: string): Promise<void> {
+  const existing = await db.settings.get(key)
+  if (!existing || existing.deleted) return
+  await putAndQueue('settings', [{ ...existing, deleted: true, updatedAt: nowISO() }])
+}
+
+/* ── Saldo em conta ─────────────────────────────────────── */
+
+/** Guarda o ponto de partida do saldo de quem usa o aparelho. */
+export async function saveStartBalance(start: StartBalance): Promise<void> {
+  await setSetting(startBalanceKey(currentUserId()), serializeStartBalance(start))
+}
+
+export async function deleteStartBalance(): Promise<void> {
+  await deleteSetting(startBalanceKey(currentUserId()))
+}
+
+/**
+ * Ao entrar numa conta, o saldo informado antes (do aparelho) passa a ser
+ * de quem entrou. Ele ainda não foi para planilha nenhuma: a chave antiga
+ * some daqui sem deixar rastro.
+ */
+export async function adoptStartBalance(userId: string): Promise<boolean> {
+  if (!userId) return false
+  const local = await db.settings.get(START_BALANCE_KEY)
+  if (!local) return false
+  const key = startBalanceKey(userId)
+  await db.transaction('rw', [db.settings, db.outbox], async () => {
+    const target = await db.settings.get(key)
+    if (!local.deleted && (!target || target.deleted)) {
+      const now = nowISO()
+      await db.settings.put({ ...local, id: key, createdAt: target?.createdAt ?? now, updatedAt: now })
+      await db.outbox.put({ key: outboxKey('settings', key), table: 'settings', id: key, queuedAt: monotonicMs() })
+    }
+    await db.settings.delete(START_BALANCE_KEY)
+    await db.outbox.delete(outboxKey('settings', START_BALANCE_KEY))
+  })
+  localChanges.emit()
+  return true
 }
 
 /* ── Manutenção ─────────────────────────────────────────── */

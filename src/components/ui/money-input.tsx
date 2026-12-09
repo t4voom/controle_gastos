@@ -6,7 +6,7 @@ interface MoneyInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElemen
   valueCents: number
   onChangeCents: (cents: number) => void
   size?: 'md' | 'xl'
-  tone?: 'expense' | 'income'
+  tone?: 'expense' | 'income' | 'negative'
 }
 
 /**
@@ -45,6 +45,7 @@ export const MoneyInput = forwardRef<HTMLInputElement, MoneyInputProps>(function
           'tabular w-full min-w-0 bg-transparent font-semibold tracking-tight outline-none',
           size === 'xl' ? 'text-[2.25rem] leading-tight' : 'text-body',
           tone === 'income' && 'text-income',
+          tone === 'negative' && 'text-expense',
         )}
         {...props}
       />

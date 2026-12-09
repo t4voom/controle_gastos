@@ -38,7 +38,7 @@ planilha, vendo quem lançou cada gasto.
   emoji, cor e palavras-chave. Se o app não reconhece, vai para **Outros** e você escolhe com um toque.
   O app **aprende**: corrigiu "açaí" para Alimentação uma vez, nas próximas ele já acerta.
 - **Telas:**
-  - **Início:** saldo do mês, gasto de hoje e do mês, mini gráfico da semana, últimos lançamentos.
+  - **Início:** saldo em conta (ou do mês), gasto de hoje e do mês, mini gráfico da semana, últimos lançamentos.
   - **Lançamentos:** agrupados por dia, com busca e filtros por período, categoria, pagamento, tipo e pessoa.
   - **Resumo:**
     - rosca por categoria e barras por dia;
@@ -48,9 +48,16 @@ planilha, vendo quem lançou cada gasto.
   - **Fixos:** aluguel, assinaturas, salário… lançados sozinhos todo mês.
   - **Configurações:**
     - planilha e conta (entrar, sair, trocar senha) e tema claro/escuro;
+    - saldo em conta (informar, ajustar ou remover);
     - pessoas: convidar por link (WhatsApp), remover, link para nova senha;
     - exportar CSV e dados de exemplo;
     - apagar dados do aparelho.
+- **Saldo em conta.** Começou a usar o app hoje? Informe quanto tem na conta (pode ser negativo) e, daí
+  pra frente, o Início mostra o saldo atualizado: entradas somam, gastos descontam. Os lançamentos que você
+  já tinha feito hoje não contam de novo (o banco já descontou). Parcelas e fixos com data futura só
+  entram no dia deles. Se o banco mostrar outro valor, toque em **Ajustar** e digite o valor do banco.
+  Compras no crédito também descontam do saldo, como se o dinheiro já estivesse separado para a fatura.
+  Na planilha a dois, cada pessoa informa o próprio saldo e o Início mostra também quanto vocês têm **juntos**.
 - **Offline de verdade.** Tudo é salvo primeiro no aparelho (IndexedDB) e entra numa fila. Quando há
   internet, a fila vai para a planilha, e mudanças feitas lá são buscadas ao abrir o app e a cada 3 minutos.
   Um indicador discreto mostra: sincronizado, sincronizando, offline com X pendentes ou erro (com botão

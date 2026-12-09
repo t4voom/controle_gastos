@@ -4,6 +4,7 @@ import { Card, CardTitle } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
 import { AccountSection } from '@/features/account/AccountSection'
 import { PeopleSection } from '@/features/account/PeopleSection'
+import { BalanceSection } from '@/features/balance/BalanceSection'
 import { REPO_URL, SETUP_GUIDE_URL } from '@/lib/links'
 import { useTheme } from '@/lib/theme'
 import { isSignedIn } from '@/sync/config'
@@ -21,6 +22,7 @@ export default function SettingsPage() {
         <div className="space-y-3 md:row-span-3 md:space-y-4">
           <AccountSection />
           {isSignedIn(config) && <PeopleSection me={config.user} />}
+          <BalanceSection />
         </div>
 
         <Card>

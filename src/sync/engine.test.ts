@@ -1,8 +1,9 @@
 import { resetDb } from '@/db/test-setup'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGasHarness, TEST_SETUP_KEY, type GasHarness } from '../../apps-script/gas-harness'
-import { createTransactions, deleteTransactions, ensureDefaultCategories, saveCategory, updateTransaction, wipeLocalData } from '@/db/mutations'
+import { createTransactions, deleteTransactions, ensureDefaultCategories, saveCategory, saveStartBalance, updateTransaction, wipeLocalData } from '@/db/mutations'
 import { db } from '@/db/schema'
+import { parseStartBalance } from '@/domain/balance'
 import { OUTROS_ID } from '@/domain/categories'
 import { signOut, startSession } from './account'
 import { acceptInvite, createInvite, login, ping, setupOwner, status } from './api'
@@ -195,6 +196,25 @@ describe('contas', () => {
       ['Mercado', true],
     ])
     expect(loadPeople().map((p) => p.name).sort()).toEqual(['Ana', 'Gustavo'])
+  })
+
+  it('saldo informado antes de entrar vira da pessoa e vai para a planilha', async () => {
+    await saveStartBalance({ amountCents: 150_000, date: '2026-12-09', setAt: null })
+    expect(await db.settings.get('saldoInicial')).toBeDefined()
+    const auth = await setupOwner(URL_OK, { setupKey: TEST_SETUP_KEY, ...OWNER })
+    await startSession(URL_OK, auth)
+    await syncNow()
+    const key = `saldoInicial:${auth.user.id}`
+    expect(await db.settings.get('saldoInicial')).toBeUndefined()
+    expect(parseStartBalance((await db.settings.get(key))?.value)).toMatchObject({ amountCents: 150_000 })
+    const keys = gas.ss.getSheetByName('Config')!.rowsAsObjects().map((r) => r.Chave)
+    expect(keys).toContain(key)
+    expect(keys).not.toContain('saldoInicial')
+    // Já com conta, o saldo é gravado direto na chave da pessoa.
+    await saveStartBalance({ amountCents: 90_000, date: '2026-12-10', setAt: null })
+    await syncNow()
+    const row = gas.ss.getSheetByName('Config')!.rowsAsObjects().find((r) => r.Chave === key)
+    expect(parseStartBalance(String(row?.Valor))).toMatchObject({ amountCents: 90_000, date: '2026-12-10' })
   })
 
   it('sair apaga os dados do aparelho e mantém a URL para entrar de novo', async () => {

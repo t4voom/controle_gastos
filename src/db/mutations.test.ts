@@ -3,9 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OUTROS_ID } from '@/domain/categories'
 import { localChanges } from '@/lib/events'
 import {
+  adoptStartBalance,
   budgetId,
   createTransactions,
   deleteCategory,
+  deleteSetting,
+  deleteStartBalance,
   deleteTransactions,
   ensureDefaultCategories,
   generateDueRecurring,
@@ -14,6 +17,7 @@ import {
   restoreTransactions,
   saveCategory,
   saveRecurring,
+  saveStartBalance,
   setBudget,
   setSetting,
   updateTransaction,
@@ -147,6 +151,41 @@ describe('mutations', () => {
     await setSetting('monthlyBudgetCents', '500000')
     expect((await db.settings.get('monthlyBudgetCents'))?.value).toBe('500000')
     expect(await db.outbox.get('settings:monthlyBudgetCents')).toBeDefined()
+  })
+
+  it('remover preferência marca como excluída e vai para a fila', async () => {
+    await setSetting('monthlyBudgetCents', '500000')
+    await db.outbox.clear()
+    await deleteSetting('monthlyBudgetCents')
+    expect(await db.settings.get('monthlyBudgetCents')).toMatchObject({ deleted: true })
+    expect(await db.outbox.get('settings:monthlyBudgetCents')).toBeDefined()
+    await setSetting('monthlyBudgetCents', '100')
+    expect(await db.settings.get('monthlyBudgetCents')).toMatchObject({ deleted: false, value: '100' })
+  })
+
+  it('saldo do aparelho passa para a conta ao entrar', async () => {
+    const start = { amountCents: 12_345, date: '2026-12-09', setAt: null }
+    await saveStartBalance(start)
+    expect(await adoptStartBalance('u1')).toBe(true)
+    expect(await db.settings.get('saldoInicial')).toBeUndefined()
+    expect(await db.outbox.get('settings:saldoInicial')).toBeUndefined()
+    expect(JSON.parse((await db.settings.get('saldoInicial:u1'))!.value)).toEqual(start)
+    expect(await db.outbox.get('settings:saldoInicial:u1')).toBeDefined()
+    expect(await adoptStartBalance('u1')).toBe(false)
+  })
+
+  it('não troca um saldo que a conta já tem', async () => {
+    await setSetting('saldoInicial:u1', '{"amountCents":1,"date":"2026-12-01","setAt":null}')
+    await saveStartBalance({ amountCents: 999, date: '2026-12-09', setAt: null })
+    await adoptStartBalance('u1')
+    expect((await db.settings.get('saldoInicial:u1'))!.value).toContain('"amountCents":1,')
+    expect(await db.settings.get('saldoInicial')).toBeUndefined()
+  })
+
+  it('remover o saldo', async () => {
+    await saveStartBalance({ amountCents: 5, date: '2026-12-09', setAt: null })
+    await deleteStartBalance()
+    expect(await db.settings.get('saldoInicial')).toMatchObject({ deleted: true })
   })
 
   it('apagar dados locais recria só as categorias padrão', async () => {
