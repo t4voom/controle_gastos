@@ -42,6 +42,15 @@ jobs:
           # Actions › SHEETS_URL, nunca no código. Com ela, o app só pede e-mail e senha.
           VITE_SHEETS_URL: ${{ secrets.SHEETS_URL || vars.SHEETS_URL }}
 
+      - name: Conferir a planilha fixa
+        # Só diz sim ou não: a URL nunca aparece no log.
+        run: |
+          if grep -qE 'https://script\.google\.com/(a/macros/[^/]+|macros)/s/[A-Za-z0-9_-]+/exec' dist/assets/*.js; then
+            echo "::notice title=Planilha fixa no app: sim::O app abre direto em Entrar (só e-mail e senha)."
+          else
+            echo "::warning title=Planilha fixa no app: não::O secret SHEETS_URL está vazio, com outro nome ou não termina em /exec. Cada aparelho vai precisar informar a URL."
+          fi
+
       - name: Fallback de SPA (404 → index)
         run: cp dist/index.html dist/404.html
 

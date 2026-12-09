@@ -78,8 +78,14 @@ direto na tela de entrar e pede apenas **e-mail e senha**.
    - **Name:** `SHEETS_URL`
    - **Secret:** a URL do passo 4 (a que termina em `/exec`)
 3. Clique em **Add secret**.
-4. Vá em **Actions › Deploy no GitHub Pages › Run workflow › Run workflow** e
-   espere ficar verde (uns 2 minutos).
+4. **Publique de novo com um commit novo.** (O botão *Run workflow* não serve
+   aqui: o GitHub Pages ignora uma publicação nova da mesma versão do código.)
+   O jeito mais simples, pelo próprio site do GitHub: abra o arquivo
+   `README.md`, clique no lápis ✏️, acrescente uma linha em branco no fim e
+   clique em **Commit changes**.
+5. Em **Actions**, espere a publicação ficar verde (uns 2 minutos). Dentro
+   dela aparece o aviso **"Planilha fixa no app: sim"**. Se aparecer "não", o
+   secret está vazio, com outro nome ou com uma URL que não termina em `/exec`.
 
 > 🔒 A URL não vai para o código: fica guardada no GitHub e entra só no site
 > publicado. Sozinha ela não dá acesso a nada: sem e-mail e senha o script
@@ -89,7 +95,7 @@ direto na tela de entrar e pede apenas **e-mail e senha**.
 > **Configurações › Conectar planilha ou entrar**.
 
 Criou uma implantação nova no Apps Script (URL diferente)? Atualize o secret e
-rode o **Run workflow** de novo.
+publique de novo como no item 4.
 
 ## 6. Crie sua conta de dono
 
@@ -216,8 +222,8 @@ A **URL continua a mesma** e as contas continuam valendo: não precisa mudar
 nada no app.
 
 > Se você criar uma **Nova implantação** em vez de editar a existente, o Google
-> gera uma URL nova. Com a planilha fixa, troque o secret `SHEETS_URL` e rode o
-> **Run workflow** (passo 5): os aparelhos passam a usar a URL nova sozinhos.
+> gera uma URL nova. Com a planilha fixa, troque o secret `SHEETS_URL` e publique
+> de novo com um commit (passo 5): os aparelhos passam a usar a URL nova sozinhos.
 > Sem ela, em cada aparelho: **Configurações › Usar outra planilha**, cole a URL
 > nova e entre com o mesmo e-mail e senha (as contas continuam as mesmas).
 
@@ -235,7 +241,7 @@ nada no app.
 | **O script da planilha está desatualizado** | O `Code.gs` da planilha é de uma versão antiga, sem login. Siga "Atualizando o script" acima. |
 | **Não foi possível falar com o Apps Script** | Confira: (1) a URL termina em `/exec`; (2) em "Quem pode acessar" está **Qualquer pessoa**; (3) a implantação não foi arquivada (Implantar › Gerenciar implantações). |
 | **A URL respondeu, mas não é a API do app** | O script ou a implantação foram apagados. Refaça os passos 2 a 5. |
-| **O app ainda pede a URL** | O secret `SHEETS_URL` não chegou ao site: confira o nome (exatamente `SHEETS_URL`), se a URL termina em `/exec` e rode **Actions › Deploy no GitHub Pages › Run workflow**. No celular, feche e abra o app para pegar a versão nova. |
+| **O app ainda pede a URL** | O secret `SHEETS_URL` não chegou ao site. Na última publicação em **Actions**, veja o aviso "Planilha fixa no app". Se diz "não", confira o nome (exatamente `SHEETS_URL`) e se a URL termina em `/exec`. Depois de criar ou trocar o secret, publique com um **commit novo** (passo 5, item 4): o *Run workflow* sozinho não atualiza o site. No celular, feche e abra o app para pegar a versão nova (pode levar uns minutos). |
 | **URL inválida** | Use a "URL do app da Web" da implantação, não o endereço da planilha nem a URL de teste `/dev`. |
 | **Sem internet / Offline · X pendentes** | Nada a fazer: os lançamentos ficam guardados no aparelho e sobem sozinhos quando a conexão voltar. |
 | **Apaguei a planilha** | Crie uma nova seguindo este guia desde o passo 1 (com a planilha fixa, troque o secret `SHEETS_URL`; sem ela, use **Configurações › Usar outra planilha**) e crie a conta de novo. O app reenvia tudo o que está guardado no aparelho. |
