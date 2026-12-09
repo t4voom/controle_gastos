@@ -4,14 +4,13 @@
  *   2. coloca o registro na fila de sincronização, na MESMA transação;
  *   3. avisa o motor de sync (localChanges).
  */
-import { serializeStartBalance, START_BALANCE_KEY, startBalanceKey, type StartBalance } from '@/domain/balance'
+import { serializeStartBalance, START_BALANCE_KEY, type StartBalance } from '@/domain/balance'
 import { defaultCategories, learnCategory, OUTROS_ID } from '@/domain/categories'
 import type { TransactionDraft } from '@/domain/installments'
 import { dueRecurringTransactions } from '@/domain/recurring'
 import type { Budget, Category, Recurring, Setting, TableName, TableRecordMap, Transaction } from '@/domain/types'
 import { localChanges } from '@/lib/events'
 import { monotonicMs, nowISO, uuid } from '@/lib/id'
-import { currentUserId } from '@/sync/config'
 import { db, outboxKey } from './schema'
 
 type RecordOf<T extends TableName> = TableRecordMap[T]
@@ -45,8 +44,7 @@ async function patchRecords<T extends TableName>(
 /* ── Lançamentos ─────────────────────────────────────────── */
 
 export async function createTransactions(drafts: TransactionDraft[]): Promise<Transaction[]> {
-  const author = currentUserId()
-  const records = drafts.map((d) => stampNew<TransactionDraft>(author && !d.authorId ? { ...d, authorId: author } : d) as Transaction)
+  const records = drafts.map((d) => stampNew<TransactionDraft>(d) as Transaction)
   await putAndQueue('transactions', records)
   return records
 }
@@ -133,8 +131,8 @@ function dedupeKeywords(list: string[]): string[] {
 export async function ensureDefaultCategories(): Promise<void> {
   const count = await db.categories.count()
   if (count > 0) return
-  // Padrões entram na fila: assim a planilha recebe as categorias. Como o
-  // carimbo é antigo (2000-01-01), qualquer versão da planilha vence.
+  // Padrões entram na fila: assim o servidor recebe as categorias. Como o
+  // carimbo é antigo (2000-01-01), qualquer versão já salva lá vence.
   await putAndQueue('categories', defaultCategories())
 }
 
@@ -196,7 +194,7 @@ export async function setSetting(key: string, value: string): Promise<void> {
   await putAndQueue('settings', [record])
 }
 
-/** Remove uma preferência (soft delete, para a exclusão chegar à planilha). */
+/** Remove uma preferência (soft delete, para a exclusão chegar ao servidor). */
 export async function deleteSetting(key: string): Promise<void> {
   const existing = await db.settings.get(key)
   if (!existing || existing.deleted) return
@@ -205,42 +203,18 @@ export async function deleteSetting(key: string): Promise<void> {
 
 /* ── Saldo em conta ─────────────────────────────────────── */
 
-/** Guarda o ponto de partida do saldo de quem usa o aparelho. */
+/** Guarda o ponto de partida do saldo. */
 export async function saveStartBalance(start: StartBalance): Promise<void> {
-  await setSetting(startBalanceKey(currentUserId()), serializeStartBalance(start))
+  await setSetting(START_BALANCE_KEY, serializeStartBalance(start))
 }
 
 export async function deleteStartBalance(): Promise<void> {
-  await deleteSetting(startBalanceKey(currentUserId()))
-}
-
-/**
- * Ao entrar numa conta, o saldo informado antes (do aparelho) passa a ser
- * de quem entrou. Ele ainda não foi para planilha nenhuma: a chave antiga
- * some daqui sem deixar rastro.
- */
-export async function adoptStartBalance(userId: string): Promise<boolean> {
-  if (!userId) return false
-  const local = await db.settings.get(START_BALANCE_KEY)
-  if (!local) return false
-  const key = startBalanceKey(userId)
-  await db.transaction('rw', [db.settings, db.outbox], async () => {
-    const target = await db.settings.get(key)
-    if (!local.deleted && (!target || target.deleted)) {
-      const now = nowISO()
-      await db.settings.put({ ...local, id: key, createdAt: target?.createdAt ?? now, updatedAt: now })
-      await db.outbox.put({ key: outboxKey('settings', key), table: 'settings', id: key, queuedAt: monotonicMs() })
-    }
-    await db.settings.delete(START_BALANCE_KEY)
-    await db.outbox.delete(outboxKey('settings', START_BALANCE_KEY))
-  })
-  localChanges.emit()
-  return true
+  await deleteSetting(START_BALANCE_KEY)
 }
 
 /* ── Manutenção ─────────────────────────────────────────── */
 
-/** Apaga TODOS os dados locais (a planilha não é afetada). */
+/** Apaga TODOS os dados locais (o servidor não é afetado). */
 export async function wipeLocalData(): Promise<void> {
   await db.transaction('rw', [db.transactions, db.categories, db.budgets, db.recurring, db.settings, db.outbox, db.meta], async () => {
     await Promise.all([
@@ -256,16 +230,7 @@ export async function wipeLocalData(): Promise<void> {
   await ensureDefaultCategories()
 }
 
-/**
- * Lançamentos feitos antes de entrar numa conta passam a ser de quem entrou
- * (sem mudar `updatedAt`: é só o carimbo de autoria).
- */
-export async function claimUnownedTransactions(userId: string): Promise<number> {
-  if (!userId) return 0
-  return db.transactions.filter((t) => !t.authorId).modify({ authorId: userId })
-}
-
-/** Coloca TODOS os registros locais na fila (útil para repovoar uma planilha nova). */
+/** Coloca TODOS os registros locais na fila (primeira sincronização da conta). */
 export async function queueEverything(): Promise<number> {
   let total = 0
   const tables: TableName[] = ['categories', 'transactions', 'budgets', 'recurring', 'settings']

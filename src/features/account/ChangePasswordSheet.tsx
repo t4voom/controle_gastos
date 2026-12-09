@@ -3,8 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/sheet'
 import { toast } from '@/components/ui/toast'
-import { changePassword } from '@/sync/api'
-import { loadConfig } from '@/sync/config'
+import { changePassword } from '@/sync/auth'
 import { ErrorNote, PasswordField } from './fields'
 import { errorMessage, MIN_PASSWORD } from './helpers'
 
@@ -27,12 +26,11 @@ function ChangePasswordForm({ onDone }: { onDone: () => void }) {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setTried(true)
-    const config = loadConfig()
-    if (!current || next.length < MIN_PASSWORD || !config) return
+    if (!current || next.length < MIN_PASSWORD) return
     setBusy(true)
     setError(null)
     try {
-      await changePassword(config, current, next)
+      await changePassword(current, next)
       toast({ title: 'Senha trocada', description: 'Use a nova senha para entrar nos outros aparelhos.', variant: 'success' })
       onDone()
     } catch (err) {

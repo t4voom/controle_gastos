@@ -123,27 +123,3 @@ describe('applyFilters', () => {
     expect(run({ q: 'pix almoço' })).toEqual([])
   })
 })
-
-describe('quem lançou', () => {
-  const shared = [
-    tx({ description: 'Pão', authorId: 'u-gus' }),
-    tx({ description: 'Farmácia', authorId: 'u-ana' }),
-    tx({ description: 'Antigo, sem autor' }),
-  ]
-
-  it('vai e volta pela URL (?quem=) e conta como filtro ativo', () => {
-    const f = { ...defaultFilters(today), person: 'u-ana' }
-    const params = filtersToParams(f, today)
-    expect(params.get('quem')).toBe('u-ana')
-    expect(filtersFromParams(params, today).person).toBe('u-ana')
-    expect(filtersFromParams(new URLSearchParams(), today).person).toBeNull()
-    expect(activeFilterCount(f, today)).toBe(1)
-  })
-
-  it('mostra só os lançamentos da pessoa escolhida', () => {
-    const only = (person: string | null) => applyFilters(shared, { ...defaultFilters(today), person }, cats, today).map((t) => t.description)
-    expect(only('u-ana')).toEqual(['Farmácia'])
-    expect(only('u-gus')).toEqual(['Pão'])
-    expect(only(null)).toHaveLength(3)
-  })
-})

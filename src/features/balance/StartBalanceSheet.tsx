@@ -8,7 +8,8 @@ import { Sheet } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
 import { deleteStartBalance, saveStartBalance } from '@/db/mutations'
-import { makeStartBalance, type PersonBalance } from '@/domain/balance'
+import { makeStartBalance } from '@/domain/balance'
+import type { AccountBalance } from './useAccountBalance'
 import type { ISODate } from '@/domain/types'
 import { cn } from '@/lib/cn'
 import { addDays, formatDateBR, formatDayMonth } from '@/lib/dates'
@@ -18,14 +19,12 @@ interface StartBalanceSheetProps {
   open: boolean
   onClose: () => void
   today: ISODate
-  /** Saldo atual de quem usa o aparelho (null: ainda não informou). */
-  current: PersonBalance | null
-  /** Planilha com mais de uma pessoa. */
-  shared?: boolean
+  /** Saldo atual (null: ainda não informou). */
+  current: AccountBalance | null
 }
 
 /** Informa (ou ajusta) quanto há na conta: o ponto de partida do saldo. */
-export function StartBalanceSheet({ open, onClose, today, current, shared }: StartBalanceSheetProps) {
+export function StartBalanceSheet({ open, onClose, today, current }: StartBalanceSheetProps) {
   return (
     <Sheet
       open={open}
@@ -34,7 +33,7 @@ export function StartBalanceSheet({ open, onClose, today, current, shared }: Sta
       description={
         current
           ? 'O app do banco mostra outro valor? Digite o valor do banco e o saldo passa a partir dele.'
-          : `Esse é o ponto de partida. Daqui pra frente o app soma as entradas e desconta os gastos${shared ? ' que você lançar (cada pessoa informa o próprio saldo)' : ''}.`
+          : 'Esse é o ponto de partida. Daqui pra frente o app soma as entradas e desconta os gastos.'
       }
     >
       {/* Remonta a cada abertura: começa sempre do saldo atual. */}
@@ -43,7 +42,7 @@ export function StartBalanceSheet({ open, onClose, today, current, shared }: Sta
   )
 }
 
-function StartBalanceForm({ today, current, onDone }: { today: ISODate; current: PersonBalance | null; onDone: () => void }) {
+function StartBalanceForm({ today, current, onDone }: { today: ISODate; current: AccountBalance | null; onDone: () => void }) {
   const [amount, setAmount] = useState(Math.abs(current?.cents ?? 0))
   const [negative, setNegative] = useState((current?.cents ?? 0) < 0)
   const [date, setDate] = useState(today)

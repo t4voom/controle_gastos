@@ -1,30 +1,90 @@
 import { resetDb } from '@/db/test-setup'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createGasHarness, TEST_SETUP_KEY, type GasHarness } from '../../apps-script/gas-harness'
-import { createTransactions, deleteTransactions, ensureDefaultCategories, saveCategory, saveStartBalance, updateTransaction, wipeLocalData } from '@/db/mutations'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTransactions, deleteTransactions, ensureDefaultCategories, saveCategory, saveStartBalance, updateTransaction } from '@/db/mutations'
 import { db } from '@/db/schema'
-import { parseStartBalance } from '@/domain/balance'
-import { OUTROS_ID } from '@/domain/categories'
-import { signOut, startSession } from './account'
-import { acceptInvite, createInvite, login, ping, setupOwner, status } from './api'
-import { __setFixedSheetsUrl, appLink, checkWebAppUrl, extractWebAppUrl, fixedSheetsUrl, loadConfig, saveConfig, type SheetsConfig } from './config'
-import { __resetSyncState, syncNow, syncStore } from './engine'
-import { __resetPeople, loadPeople } from './people'
+import { TABLES, type TableName } from '@/domain/types'
+import { signOut, startSession } from './auth'
+import { __resetSyncState, __setRemote, syncNow, syncStore } from './engine'
+import { SyncError, toSyncError } from './errors'
+import { __resetSession, loadSession, saveSession, type SessionUser } from './session'
+import { fromRow, toRow, type ChangeSet, type Profile, type RemoteStore } from './supabase'
 
-const URL_OK = 'https://script.google.com/macros/s/AKfycbTESTE123/exec'
-const OWNER = { name: 'Gustavo', email: 'gus@example.com', password: 'senha-do-dono-1' }
+/**
+ * Supabase em memória com as mesmas regras do schema.sql: uma linha por
+ * (user_id, id), "o último a gravar vence" pelo updated_at e synced_at
+ * carimbado pelo servidor.
+ */
+class FakeServer implements RemoteStore {
+  rows = new Map<string, Record<string, unknown>>()
+  profiles = new Map<string, Profile>()
+  sessionUser: string | null = null
+  fail: unknown = null
+  pulls: (string | null)[] = []
+  private clock = Date.parse('2026-12-09T12:00:00.000Z')
 
-/** Cria a conta do dono na planilha simulada e entra neste "aparelho". */
-async function connect(url = URL_OK) {
-  const auth = await setupOwner(url, { setupKey: TEST_SETUP_KEY, ...OWNER })
-  saveConfig({ url, session: auth.session, user: auth.user })
-  return auth
+  private stamp() {
+    this.clock += 1000
+    return new Date(this.clock).toISOString().replace('Z', '+00:00')
+  }
+
+  private check() {
+    if (this.fail) throw toSyncError(this.fail)
+  }
+
+  async userId() {
+    this.check()
+    return this.sessionUser
+  }
+
+  async pull(since: string | null) {
+    this.check()
+    this.pulls.push(since)
+    const data: Partial<Record<TableName, Record<string, unknown>[]>> = {}
+    let cursor: string | null = null
+    for (const [key, row] of this.rows) {
+      const [user, table] = key.split('|') as [string, TableName]
+      if (user !== this.sessionUser) continue
+      if (since && Date.parse(String(row.synced_at)) < Date.parse(since)) continue
+      ;(data[table] ??= []).push(fromRow(table, row))
+      const t = new Date(String(row.synced_at)).toISOString()
+      if (!cursor || t > cursor) cursor = t
+    }
+    return { data, cursor }
+  }
+
+  async push(userId: string, changes: ChangeSet) {
+    this.check()
+    if (userId !== this.sessionUser) throw new SyncError('FORBIDDEN')
+    for (const table of TABLES) {
+      for (const record of changes[table] ?? []) {
+        const row = toRow(table, record as never, userId)
+        const key = `${userId}|${table}|${String(row.id)}`
+        const old = this.rows.get(key)
+        if (old && Date.parse(String(row.updated_at)) < Date.parse(String(old.updated_at))) continue
+        this.rows.set(key, { ...row, created_at: old?.created_at ?? row.created_at, synced_at: this.stamp() })
+      }
+    }
+  }
+
+  async profile(userId: string) {
+    this.check()
+    return this.profiles.get(userId) ?? null
+  }
+
+  /** Edição feita em outro aparelho da mesma conta. */
+  edit(userId: string, table: TableName, id: string, patch: Record<string, unknown>) {
+    const key = `${userId}|${table}|${id}`
+    const old = this.rows.get(key)
+    this.rows.set(key, { ...old, user_id: userId, id, ...patch, synced_at: this.stamp() })
+  }
+
+  of(userId: string, table: TableName) {
+    return [...this.rows.entries()].filter(([k]) => k.startsWith(`${userId}|${table}|`)).map(([, r]) => r)
+  }
 }
 
-const config = () => loadConfig() as SheetsConfig
-
-/** Aparelho "conectado" sem falar com a planilha (para simular falhas de rede). */
-const fakeSignedIn = () => saveConfig({ url: URL_OK, session: 'v1.x', user: { id: 'u1', name: 'A', email: 'a@b.co', role: 'owner' } })
+const GUS: SessionUser = { id: 'u-gus', name: 'Gustavo', email: 'gus@example.com', role: 'admin' }
+const ANA: SessionUser = { id: 'u-ana', name: 'Ana', email: 'ana@example.com', role: 'member' }
 
 const draft = {
   date: '2026-12-09',
@@ -40,370 +100,303 @@ const draft = {
   note: '',
 }
 
-let gas: GasHarness
+let server: FakeServer
+
+async function login(user: SessionUser) {
+  server.sessionUser = user.id
+  server.profiles.set(user.id, { name: user.name, email: user.email, role: user.role })
+  await startSession(user)
+}
 
 beforeEach(async () => {
   await resetDb()
+  __resetSession()
   __resetSyncState()
   await ensureDefaultCategories()
-  localStorage.clear()
-  __resetPeople()
-  gas = createGasHarness()
-  vi.stubGlobal('fetch', gas.fetch)
+  server = new FakeServer()
+  __setRemote(server)
 })
 
 afterEach(() => {
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
+  __setRemote(null)
 })
 
-const lancamentos = () => gas.ss.getSheetByName('Lancamentos')!.rowsAsObjects()
-
-describe('sincronização app ⇄ planilha (ponta a ponta)', () => {
-  it('sem configuração: fica "unconfigured" e não chama a rede', async () => {
-    const spy = vi.fn(gas.fetch)
-    vi.stubGlobal('fetch', spy)
-    const r = await syncNow()
-    expect(r.ok).toBe(true)
+describe('sincronização app ⇄ Supabase', () => {
+  it('sem as chaves do Supabase: fica "unconfigured"', async () => {
+    __setRemote(null)
+    const report = await syncNow()
+    expect(report.ok).toBe(true)
     expect(syncStore.get().phase).toBe('unconfigured')
-    expect(spy).not.toHaveBeenCalled()
   })
 
-  it('primeira conexão envia categorias e lançamentos, e esvazia a fila', async () => {
-    await createTransactions([draft, { ...draft, description: 'Uber', amountCents: 1800 }])
-    await connect()
-    const r = await syncNow()
-    expect(r.ok).toBe(true)
+  it('sem login: fica "signedOut" e não fala com o servidor', async () => {
+    await syncNow()
+    expect(syncStore.get().phase).toBe('signedOut')
+    expect(server.pulls).toHaveLength(0)
+  })
+
+  it('primeira sincronização envia categorias e lançamentos e esvazia a fila', async () => {
+    await login(GUS)
+    await createTransactions([draft])
+    const report = await syncNow()
+    expect(report).toMatchObject({ ok: true })
     expect(syncStore.get().phase).toBe('idle')
-    expect(syncStore.get().lastSyncAt).not.toBeNull()
-    expect(lancamentos().map((x) => x['Descrição']).sort()).toEqual(['Gasolina', 'Uber'])
-    expect(lancamentos()[0].Categoria).toBe('Transporte')
-    expect(gas.ss.getSheetByName('Categorias')!.rowsAsObjects().length).toBeGreaterThan(10)
+    expect(server.of(GUS.id, 'transactions')).toHaveLength(1)
+    expect(server.of(GUS.id, 'transactions')[0]).toMatchObject({ description: 'Gasolina', amount_cents: 2500, user_id: GUS.id })
+    expect(server.of(GUS.id, 'categories').length).toBeGreaterThan(10)
     expect(await db.outbox.count()).toBe(0)
   })
 
-  it('edição feita na planilha aparece no app', async () => {
+  it('edição feita em outro aparelho aparece aqui', async () => {
+    await login(GUS)
     const [t] = await createTransactions([draft])
-    await connect()
     await syncNow()
-    gas.userEdit('Lancamentos', 2, 'Valor', 31.9)
-    await new Promise((r) => setTimeout(r, 5))
+    server.edit(GUS.id, 'transactions', t.id, { description: 'Etanol', updated_at: '2030-01-01T00:00:00+00:00' })
     await syncNow()
-    expect((await db.transactions.get(t.id))?.amountCents).toBe(3190)
+    expect((await db.transactions.get(t.id))?.description).toBe('Etanol')
   })
 
-  it('linha criada na planilha aparece no app', async () => {
-    await connect()
+  it('registro novo de outro aparelho chega com os campos certos', async () => {
+    await login(GUS)
     await syncNow()
-    gas.userAppendRow('Lancamentos', { Data: '08/12/2026', 'Descrição': 'Cinema', Valor: 45, Categoria: 'Lazer' })
+    server.edit(GUS.id, 'transactions', 'remoto-1', {
+      date: '2026-12-08',
+      description: 'Farmácia',
+      amount_cents: 1990,
+      type: 'expense',
+      category_id: 'cat-saude',
+      payment: 'credito',
+      installment_index: 1,
+      installment_total: 3,
+      group_id: 'g1',
+      recurring_id: null,
+      note: 'x',
+      created_at: '2026-12-08T10:00:00.123+00:00',
+      updated_at: '2026-12-08T10:00:00.123+00:00',
+      deleted: false,
+    })
     await syncNow()
-    const all = await db.transactions.toArray()
-    expect(all.find((t) => t.description === 'Cinema')).toMatchObject({ amountCents: 4500, categoryId: 'cat-lazer', date: '2026-12-08' })
+    expect(await db.transactions.get('remoto-1')).toEqual({
+      id: 'remoto-1',
+      date: '2026-12-08',
+      description: 'Farmácia',
+      amountCents: 1990,
+      type: 'expense',
+      categoryId: 'cat-saude',
+      payment: 'credito',
+      installmentIndex: 1,
+      installmentTotal: 3,
+      groupId: 'g1',
+      recurringId: null,
+      note: 'x',
+      createdAt: '2026-12-08T10:00:00.123Z',
+      updatedAt: '2026-12-08T10:00:00.123Z',
+      deleted: false,
+    })
   })
 
-  it('edição e exclusão no app chegam na planilha', async () => {
+  it('edição e exclusão no app chegam no servidor', async () => {
+    await login(GUS)
     const [t] = await createTransactions([draft])
-    await connect()
     await syncNow()
-    await updateTransaction(t.id, { amountCents: 9999 })
+    await updateTransaction(t.id, { description: 'Posto' })
     await syncNow({ pull: false })
-    expect(lancamentos()[0].Valor).toBe(99.99)
+    expect(server.of(GUS.id, 'transactions')[0]).toMatchObject({ description: 'Posto' })
     await deleteTransactions([t.id])
     await syncNow({ pull: false })
-    expect(lancamentos()[0].deleted).toBe(true)
+    expect(server.of(GUS.id, 'transactions')[0]).toMatchObject({ deleted: true })
   })
 
-  it('categoria aprendida é sincronizada', async () => {
-    const [t] = await createTransactions([{ ...draft, description: 'Açaí', categoryId: OUTROS_ID }])
-    await connect()
+  it('categoria (com ordem e palavras-chave) e saldo vão e voltam', async () => {
+    await login(GUS)
+    const cat = await saveCategory({ name: 'Pets', emoji: '🐶', color: '#22c55e', kind: 'expense', keywords: ['ração'], order: 7 })
+    await saveStartBalance({ amountCents: -5000, date: '2026-12-01', setAt: null })
     await syncNow()
-    await updateTransaction(t.id, { categoryId: 'cat-alimentacao' })
+    expect(server.of(GUS.id, 'categories').find((r) => r.id === cat.id)).toMatchObject({ sort_order: 7, keywords: ['ração'] })
+    expect(server.of(GUS.id, 'settings').find((r) => r.id === 'saldoInicial')?.value).toContain('-5000')
+
+    // Outro aparelho da mesma conta recebe tudo.
+    await db.delete()
+    await db.open()
+    await ensureDefaultCategories()
     await syncNow()
-    const row = gas.ss.getSheetByName('Categorias')!.rowsAsObjects().find((r) => r.id === 'cat-alimentacao')!
-    expect(String(row['Palavras-chave'])).toContain('açaí')
+    expect(await db.categories.get(cat.id)).toMatchObject({ order: 7, keywords: ['ração'] })
+    expect((await db.settings.get('saldoInicial'))?.value).toContain('-5000')
   })
 
-  it('conflito: a versão local mais nova vence a da planilha', async () => {
+  it('conflito: a versão local mais nova vence a do servidor', async () => {
+    await login(GUS)
     const [t] = await createTransactions([draft])
-    await connect()
     await syncNow()
-    gas.userEdit('Lancamentos', 2, 'Valor', 10)
-    await new Promise((r) => setTimeout(r, 5))
-    await updateTransaction(t.id, { amountCents: 7777 }) // editado depois no app
+    server.edit(GUS.id, 'transactions', t.id, { description: 'Velha', updated_at: '2000-01-01T00:00:00+00:00' })
     await syncNow()
-    expect((await db.transactions.get(t.id))?.amountCents).toBe(7777)
-    expect(lancamentos()[0].Valor).toBe(77.77)
+    expect((await db.transactions.get(t.id))?.description).toBe('Gasolina')
+    await syncNow()
+    expect(server.of(GUS.id, 'transactions')[0]).toMatchObject({ description: 'Gasolina' })
   })
 
-  it('apagar dados locais e sincronizar restaura tudo da planilha', async () => {
+  it('o cursor do pull anda e volta um pouco por segurança', async () => {
+    await login(GUS)
     await createTransactions([draft])
-    await saveCategory({ name: 'Pets', emoji: '🐶', color: '#000000', kind: 'expense', keywords: ['ração'] })
-    await connect()
     await syncNow()
-    await wipeLocalData()
-    expect(await db.transactions.count()).toBe(0)
     await syncNow()
-    expect(await db.transactions.count()).toBe(1)
-    expect((await db.categories.toArray()).some((c) => c.name === 'Pets')).toBe(true)
-  })
-
-  it('planilha nova (URL nova) é repovoada com os dados locais', async () => {
-    await createTransactions([draft])
-    await connect()
-    await syncNow()
-    // A pessoa apagou a planilha e criou outra, com outro script e outra URL.
-    gas = createGasHarness()
-    vi.stubGlobal('fetch', gas.fetch)
-    await connect(URL_OK.replace('TESTE123', 'NOVA456'))
-    await syncNow()
-    expect(lancamentos()).toHaveLength(1)
+    expect(server.pulls[0]).toBeNull()
+    const last = server.pulls[1]!
+    const newest = Math.max(...[...server.rows.values()].map((r) => Date.parse(String(r.synced_at))))
+    expect(Date.parse(last)).toBe(newest - 60_000)
   })
 })
 
 describe('contas', () => {
-  it('lançamento feito no app leva o autor; a planilha mostra o nome', async () => {
-    const auth = await connect()
-    const [t] = await createTransactions([draft])
-    expect(t.authorId).toBe(auth.user.id)
-    await syncNow()
-    expect(lancamentos()[0]).toMatchObject({ Quem: 'Gustavo', autorId: auth.user.id })
-    expect(loadPeople().map((p) => p.name)).toEqual(['Gustavo'])
-  })
-
-  it('primeira conexão: lançamentos feitos antes passam a ser de quem conectou', async () => {
-    const [t] = await createTransactions([draft])
-    expect(t.authorId).toBeUndefined()
-    const auth = await connect()
-    await syncNow()
-    expect((await db.transactions.get(t.id))?.authorId).toBe(auth.user.id)
-    expect(lancamentos()[0].Quem).toBe('Gustavo')
-  })
-
-  it('duas pessoas na mesma planilha veem os lançamentos uma da outra', async () => {
-    await connect()
+  it('cada conta só envia e recebe os próprios dados', async () => {
+    await login(GUS)
     await createTransactions([draft])
     await syncNow()
-    const invite = await createInvite(config())
-    // Outro aparelho: banco vazio, entra pelo convite.
-    await signOut()
-    const ana = await acceptInvite(URL_OK, { code: invite.code, name: 'Ana', email: 'ana@example.com', password: 'senha-da-ana-1' })
-    await startSession(URL_OK, ana)
-    await createTransactions([{ ...draft, description: 'Mercado' }])
-    await syncNow()
-    const all = await db.transactions.toArray()
-    expect(all.map((t) => [t.description, t.authorId === ana.user.id]).sort()).toEqual([
-      ['Gasolina', false],
-      ['Mercado', true],
-    ])
-    expect(loadPeople().map((p) => p.name).sort()).toEqual(['Ana', 'Gustavo'])
-  })
 
-  it('saldo informado antes de entrar vira da pessoa e vai para a planilha', async () => {
-    await saveStartBalance({ amountCents: 150_000, date: '2026-12-09', setAt: null })
-    expect(await db.settings.get('saldoInicial')).toBeDefined()
-    const auth = await setupOwner(URL_OK, { setupKey: TEST_SETUP_KEY, ...OWNER })
-    await startSession(URL_OK, auth)
-    await syncNow()
-    const key = `saldoInicial:${auth.user.id}`
-    expect(await db.settings.get('saldoInicial')).toBeUndefined()
-    expect(parseStartBalance((await db.settings.get(key))?.value)).toMatchObject({ amountCents: 150_000 })
-    const keys = gas.ss.getSheetByName('Config')!.rowsAsObjects().map((r) => r.Chave)
-    expect(keys).toContain(key)
-    expect(keys).not.toContain('saldoInicial')
-    // Já com conta, o saldo é gravado direto na chave da pessoa.
-    await saveStartBalance({ amountCents: 90_000, date: '2026-12-10', setAt: null })
-    await syncNow()
-    const row = gas.ss.getSheetByName('Config')!.rowsAsObjects().find((r) => r.Chave === key)
-    expect(parseStartBalance(String(row?.Valor))).toMatchObject({ amountCents: 90_000, date: '2026-12-10' })
-  })
-
-  it('sair apaga os dados do aparelho e mantém a URL para entrar de novo', async () => {
-    await connect()
-    await createTransactions([draft])
-    await syncNow()
-    await signOut()
+    await login(ANA)
     expect(await db.transactions.count()).toBe(0)
-    expect(loadConfig()).toMatchObject({ url: URL_OK, session: '', user: { email: OWNER.email } })
+    await createTransactions([{ ...draft, description: 'Dela' }])
     await syncNow()
-    expect(syncStore.get().phase).toBe('signedOut')
-    const again = await login(URL_OK, { email: OWNER.email, password: OWNER.password })
-    await startSession(URL_OK, again)
-    await syncNow()
-    expect(await db.transactions.count()).toBe(1)
+    expect(server.of(ANA.id, 'transactions').map((r) => r.description)).toEqual(['Dela'])
+    expect(server.of(GUS.id, 'transactions').map((r) => r.description)).toEqual(['Gasolina'])
+    expect((await db.transactions.toArray()).map((t) => t.description)).toEqual(['Dela'])
   })
 
-  it('entrar descartando os dados locais', async () => {
-    await connect()
-    await syncNow()
-    await signOut()
-    await createTransactions([{ ...draft, description: 'Teste local' }])
-    const again = await login(URL_OK, { email: OWNER.email, password: OWNER.password })
-    await startSession(URL_OK, again, { discardLocal: true })
-    await syncNow()
-    expect(await db.transactions.count()).toBe(0)
-    expect(lancamentos()).toHaveLength(0)
-  })
-
-  it('sessão renovada pelo script fica guardada', async () => {
-    await connect()
-    const before = config().session
-    const now = Date.now()
-    vi.spyOn(Date, 'now').mockReturnValue(now + 40 * 86400000)
-    await syncNow()
-    expect(syncStore.get().phase).toBe('idle')
-    expect(config().session).not.toBe(before)
-  })
-
-  it('status público diz se falta criar a conta do dono', async () => {
-    expect(await status(URL_OK)).toMatchObject({ needsSetup: true, spreadsheetName: 'Meus Gastos' })
-    await connect()
-    expect(await status(URL_OK)).toMatchObject({ needsSetup: false })
-  })
-})
-
-describe('erros de conexão', () => {
-  it('sessão recusada → pede para entrar de novo, sem perder dados', async () => {
-    const auth = await connect()
+  it('entrar com a mesma conta de novo mantém os dados (inclusive o que não foi enviado)', async () => {
+    await login(GUS)
     await createTransactions([draft])
-    saveConfig({ ...config(), session: 'v1.sessao.invalida.0.x' })
-    const r = await syncNow()
-    expect(r.ok).toBe(false)
-    expect(syncStore.get().phase).toBe('signedOut')
-    expect(syncStore.get().error?.code).toBe('UNAUTHORIZED')
-    expect(syncStore.get().error?.message).toContain('Entre de novo')
-    expect(config()).toMatchObject({ session: '', user: { id: auth.user.id } })
+    saveSession({ ...loadSession(), active: false })
+    await login(GUS)
     expect(await db.transactions.count()).toBe(1)
     expect(await db.outbox.count()).toBeGreaterThan(0)
   })
 
-  it('script antigo (sem contas) → pede para atualizar o Code.gs', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, apiVersion: 1, error: { code: 'UNAUTHORIZED', message: 'Token inválido.' } }))),
-    )
-    await expect(status(URL_OK)).rejects.toMatchObject({ code: 'VERSION' })
-  })
-
-  it('erros de conta trazem a mensagem do script', async () => {
-    await connect()
-    await expect(login(URL_OK, { email: OWNER.email, password: 'errada' })).rejects.toMatchObject({
-      code: 'BAD_LOGIN',
-      message: 'E-mail ou senha incorretos.',
-    })
-  })
-
-  it('sem internet → offline, dados continuam na fila', async () => {
+  it('sair apaga os dados do aparelho e guarda o e-mail para entrar de novo', async () => {
+    await login(GUS)
     await createTransactions([draft])
-    vi.stubGlobal('navigator', { onLine: false })
-    fakeSignedIn()
+    await signOut()
+    expect(await db.transactions.count()).toBe(0)
+    expect(loadSession()).toEqual({ user: GUS, active: false })
     await syncNow()
-    expect(syncStore.get().phase).toBe('offline')
-    expect(await db.outbox.count()).toBeGreaterThan(0)
+    expect(syncStore.get().phase).toBe('signedOut')
   })
 
-  it('falha de rede (URL errada, acesso restrito, script apagado) → NETWORK', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
-    fakeSignedIn()
+  it('nome e papel mudados no servidor chegam no aparelho', async () => {
+    await login(ANA)
+    server.profiles.set(ANA.id, { name: 'Ana Clara', email: ANA.email, role: 'admin' })
     await syncNow()
-    expect(syncStore.get().error?.code).toBe('NETWORK')
+    expect(loadSession().user).toMatchObject({ name: 'Ana Clara', role: 'admin' })
   })
 
-  it('resposta HTML (não é a API) → NOT_API', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>Página não encontrada</html>', { status: 200 })))
-    fakeSignedIn()
-    await syncNow()
-    expect(syncStore.get().error?.code).toBe('NOT_API')
-  })
-
-  it('URL em formato errado → BAD_URL sem chamar a rede', async () => {
-    const spy = vi.fn()
-    vi.stubGlobal('fetch', spy)
-    saveConfig({ url: 'https://docs.google.com/spreadsheets/d/abc', session: 'x', user: { id: 'u1', name: 'A', email: 'a@b.co', role: 'owner' } })
-    await syncNow()
-    expect(syncStore.get().error?.code).toBe('BAD_URL')
-    expect(spy).not.toHaveBeenCalled()
-  })
-
-  it('tudo vai por POST text/plain (sem preflight CORS) e a sessão nunca vai na URL', async () => {
-    const spy = vi.fn(gas.fetch)
-    vi.stubGlobal('fetch', spy)
+  it('conta removida pelo administrador → pede para entrar, sem apagar nada', async () => {
+    await login(ANA)
     await createTransactions([draft])
-    await connect()
-    await syncNow()
-    expect(spy.mock.calls.length).toBeGreaterThan(2)
-    for (const [url, init] of spy.mock.calls) {
-      expect(init?.method).toBe('POST')
-      expect(new Headers(init!.headers).get('content-type')).toMatch(/^text\/plain/)
-      expect(String(url)).toBe(URL_OK)
-    }
-  })
-})
-
-describe('config', () => {
-  it('ping retorna nome da planilha, contagens e a pessoa', async () => {
-    await connect()
-    const r = await ping(config())
-    expect(r.spreadsheetName).toBe('Meus Gastos')
-    expect(r.counts.transactions).toBe(0)
-    expect(r.user.name).toBe('Gustavo')
-  })
-  it('valida a URL do Web App', () => {
-    expect(checkWebAppUrl(URL_OK)).toBeNull()
-    expect(checkWebAppUrl('https://script.google.com/a/macros/empresa.com/s/AKfy_x-1/exec')).toBeNull()
-    expect(checkWebAppUrl('https://script.google.com/macros/s/AKfy/dev')).toBe('dev')
-    expect(checkWebAppUrl('http://script.google.com/macros/s/AKfy/exec')).toBe('format')
-    expect(checkWebAppUrl('')).toBe('empty')
-  })
-  it('acha a URL do Web App dentro de um link de convite', () => {
-    const link = appLink('convite', { u: URL_OK, c: 'ABC' }, 'https://t4voom.github.io/controle_gastos/')
-    expect(link).toContain('#/convite?u=https%3A%2F%2Fscript.google.com')
-    expect(extractWebAppUrl(link)).toBe(URL_OK)
-    expect(extractWebAppUrl(`  ${URL_OK} `)).toBe(URL_OK)
-    expect(extractWebAppUrl('qualquer coisa')).toBe('qualquer coisa')
-  })
-
-  it('formato antigo da configuração ({url, token}) vira "precisa entrar"', () => {
-    localStorage.setItem('cg.sheets', JSON.stringify({ url: URL_OK, token: 'antigo' }))
-    expect(loadConfig()).toEqual({ url: URL_OK, session: '', user: null })
-  })
-})
-
-describe('planilha fixa no deploy', () => {
-  const FIXED = 'https://script.google.com/macros/s/AKfycbFIXA/exec'
-  afterEach(() => __setFixedSheetsUrl(''))
-
-  it('sem a variável, cada aparelho usa a URL que informou', () => {
-    expect(fixedSheetsUrl()).toBe('')
-    saveConfig({ url: URL_OK, session: 's', user: null })
-    expect(loadConfig()?.url).toBe(URL_OK)
-  })
-
-  it('com a variável, a planilha do app vale sempre e a sessão continua', () => {
-    __setFixedSheetsUrl(`  ${FIXED} `)
-    expect(fixedSheetsUrl()).toBe(FIXED)
-    expect(loadConfig()).toBeNull()
-    const user = { id: 'u1', name: 'Gustavo', email: 'g@x.co', role: 'owner' as const }
-    localStorage.setItem('cg.sheets', JSON.stringify({ url: URL_OK, session: 'v1.abc', user }))
-    expect(loadConfig()).toEqual({ url: FIXED, session: 'v1.abc', user })
-    localStorage.setItem('cg.sheets', JSON.stringify({ session: '', user }))
-    expect(loadConfig()).toEqual({ url: FIXED, session: '', user })
-  })
-
-  it('valor inválido é ignorado (o app volta a pedir a URL)', () => {
-    __setFixedSheetsUrl('https://script.google.com/macros/s/AKfy/dev')
-    expect(fixedSheetsUrl()).toBe('')
-    __setFixedSheetsUrl('não é uma url')
-    expect(fixedSheetsUrl()).toBe('')
-  })
-
-  it('entra só com e-mail e senha na planilha fixa', async () => {
-    __setFixedSheetsUrl(URL_OK)
-    await setupOwner(fixedSheetsUrl(), { setupKey: TEST_SETUP_KEY, ...OWNER })
-    const auth = await login(fixedSheetsUrl(), { email: OWNER.email, password: OWNER.password })
-    await startSession(fixedSheetsUrl(), auth)
-    await createTransactions([draft])
+    server.profiles.delete(ANA.id)
     const report = await syncNow()
-    expect(report.ok).toBe(true)
-    expect(lancamentos()).toHaveLength(1)
+    expect(report.error?.code).toBe('UNAUTHORIZED')
+    expect(syncStore.get().phase).toBe('signedOut')
+    expect(loadSession().active).toBe(false)
+    expect(await db.transactions.count()).toBe(1)
+  })
+
+  it('sessão do servidor de outra pessoa (ou expirada) → pede para entrar de novo', async () => {
+    await login(GUS)
+    server.sessionUser = null
+    const report = await syncNow()
+    expect(report.error?.code).toBe('UNAUTHORIZED')
+    expect(syncStore.get().error?.message).toMatch(/sessão expirou/)
+    expect(loadSession().active).toBe(false)
+  })
+})
+
+describe('erros', () => {
+  it('sem internet → offline, dados continuam na fila', async () => {
+    await login(GUS)
+    await createTransactions([draft])
+    server.fail = new TypeError('Failed to fetch')
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false })
+    try {
+      const report = await syncNow()
+      expect(report.ok).toBe(false)
+      expect(syncStore.get().phase).toBe('offline')
+      expect(await db.outbox.count()).toBeGreaterThan(0)
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true })
+    }
+    server.fail = null
+    expect((await syncNow()).ok).toBe(true)
+    expect(await db.outbox.count()).toBe(0)
+  })
+
+  it('banco sem o schema.sql → avisa para rodar o SQL', async () => {
+    await login(GUS)
+    server.fail = { code: 'PGRST205', message: "Could not find the table 'public.transactions'" }
+    await syncNow()
+    expect(syncStore.get()).toMatchObject({ phase: 'error', error: { code: 'SCHEMA_MISSING' } })
+  })
+
+  it('traduz os erros do Supabase', () => {
+    expect(toSyncError({ name: 'AuthApiError', code: 'invalid_credentials', message: 'Invalid login credentials', status: 400 }).code).toBe(
+      'BAD_LOGIN',
+    )
+    expect(toSyncError({ code: 'user_already_exists', message: 'User already registered' }).code).toBe('EMAIL_TAKEN')
+    expect(toSyncError({ code: 'weak_password', message: 'Password should be at least 8 characters' }).code).toBe('WEAK_PASSWORD')
+    expect(toSyncError({ code: 'over_email_send_rate_limit', message: 'x', status: 429 }).code).toBe('TOO_MANY_ATTEMPTS')
+    expect(toSyncError({ code: 'otp_expired', message: 'Token has expired or is invalid' }).code).toBe('BAD_CODE')
+    expect(toSyncError({ code: 'P0001', message: 'FORBIDDEN' }).code).toBe('FORBIDDEN')
+    expect(toSyncError({ code: 'P0001', message: 'TOO_MANY_PEOPLE' }).code).toBe('TOO_MANY_PEOPLE')
+    expect(toSyncError({ code: 'PGRST202', message: 'Could not find the function public.app_status' }).code).toBe('SCHEMA_MISSING')
+    expect(toSyncError({ code: 'PGRST301', message: 'JWT expired' }).code).toBe('UNAUTHORIZED')
+    expect(toSyncError({ name: 'AuthRetryableFetchError', message: 'Failed to fetch', status: 0 }).code).toBe('NETWORK')
+    const odd = toSyncError(new Error('boom'))
+    expect(odd.code).toBe('SERVER')
+    expect(odd.message).toContain('boom')
+  })
+})
+
+describe('formato das linhas', () => {
+  it('camelCase ⇄ snake_case, só com as colunas conhecidas', () => {
+    const row = toRow(
+      'categories',
+      {
+        id: 'c1',
+        name: 'X',
+        emoji: '🍕',
+        color: '#ff0000',
+        kind: 'expense',
+        keywords: ['a'],
+        order: 2,
+        createdAt: 'c',
+        updatedAt: 'u',
+        deleted: false,
+        extra: 'não vai',
+      } as never,
+      'u1',
+    )
+    expect(row).toEqual({
+      user_id: 'u1',
+      id: 'c1',
+      name: 'X',
+      emoji: '🍕',
+      color: '#ff0000',
+      kind: 'expense',
+      keywords: ['a'],
+      sort_order: 2,
+      created_at: 'c',
+      updated_at: 'u',
+      deleted: false,
+    })
+    expect(fromRow('categories', { ...row, synced_at: 'x' })).toEqual({
+      id: 'c1',
+      name: 'X',
+      emoji: '🍕',
+      color: '#ff0000',
+      kind: 'expense',
+      keywords: ['a'],
+      order: 2,
+      createdAt: 'c',
+      updatedAt: 'u',
+      deleted: false,
+    })
   })
 })

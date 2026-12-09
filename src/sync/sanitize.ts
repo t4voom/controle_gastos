@@ -1,7 +1,7 @@
 /**
- * Validação defensiva do que chega da planilha. A pessoa pode editar o
- * Sheets à mão, então nada é confiável: tudo é convertido para o formato
- * esperado ou descartado.
+ * Validação defensiva do que chega do servidor: tudo é convertido para o
+ * formato esperado ou descartado (dados editados à mão no painel, versões
+ * antigas do app).
  */
 import { OUTROS_ID } from '@/domain/categories'
 import {
@@ -66,7 +66,6 @@ function transaction(raw: Raw): Transaction | null {
     groupId: nullableStr(raw.groupId),
     recurringId: nullableStr(raw.recurringId),
     note: str(raw.note),
-    authorId: str(raw.authorId).trim(),
   }
 }
 

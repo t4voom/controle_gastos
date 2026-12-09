@@ -3,7 +3,7 @@ import type { Category, CategoryKind } from './types'
 
 export const OUTROS_ID = 'cat-outros'
 
-/** Data antiga de propósito: qualquer edição (local ou na planilha) vence os padrões. */
+/** Data antiga de propósito: qualquer edição (local ou de outro aparelho) vence os padrões. */
 export const SEED_TIMESTAMP = '2000-01-01T00:00:00.000Z'
 
 interface SeedCategory {
@@ -17,7 +17,7 @@ interface SeedCategory {
 
 /**
  * Categorias padrão. Os ids são fixos para que dois aparelhos que comecem do
- * zero não criem categorias duplicadas na planilha.
+ * zero não criem categorias duplicadas no servidor.
  */
 const SEEDS: SeedCategory[] = [
   {

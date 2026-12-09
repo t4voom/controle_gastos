@@ -1,6 +1,6 @@
 /**
- * Tipos de domínio. Estes mesmos formatos trafegam em JSON entre o app e o
- * Google Apps Script (veja apps-script/Code.gs), então mudanças aqui devem
+ * Tipos de domínio. No Supabase cada campo vira uma coluna em snake_case
+ * (veja supabase/schema.sql e src/sync/supabase.ts): mudanças aqui devem
  * ser refletidas lá.
  */
 
@@ -41,11 +41,6 @@ export interface Transaction extends SyncFields {
   /** Preenchido quando o lançamento foi gerado por um Fixo. */
   recurringId: string | null
   note: string
-  /**
-   * Quem lançou (id da conta na planilha compartilhada). Vazio em dados só
-   * locais; a planilha preenche com quem enviou.
-   */
-  authorId?: string
 }
 
 export type CategoryKind = 'expense' | 'income'

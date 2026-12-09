@@ -21,14 +21,12 @@ export interface TxFilters {
   categories: string[]
   payments: PaymentMethod[]
   type: TxType | null
-  /** Só os lançamentos desta pessoa (id da conta). */
-  person: string | null
 }
 
 const PERIODS: Period[] = ['mes', '30d', 'ano', 'tudo', 'custom']
 
 export function defaultFilters(today: ISODate): TxFilters {
-  return { q: '', period: 'mes', month: monthKey(today), from: null, to: null, categories: [], payments: [], type: null, person: null }
+  return { q: '', period: 'mes', month: monthKey(today), from: null, to: null, categories: [], payments: [], type: null }
 }
 
 const list = (v: string | null) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : [])
@@ -49,7 +47,6 @@ export function filtersFromParams(params: URLSearchParams, today: ISODate): TxFi
     categories: list(params.get('cat')),
     payments: list(params.get('pag')).filter((p): p is PaymentMethod => (PAYMENT_METHODS as readonly string[]).includes(p)),
     type: type === 'expense' || type === 'income' ? type : null,
-    person: params.get('quem')?.trim() || null,
   }
 }
 
@@ -66,7 +63,6 @@ export function filtersToParams(f: TxFilters, today: ISODate): URLSearchParams {
   if (f.categories.length) p.set('cat', f.categories.join(','))
   if (f.payments.length) p.set('pag', f.payments.join(','))
   if (f.type) p.set('tipo', f.type)
-  if (f.person) p.set('quem', f.person)
   return p
 }
 
@@ -118,7 +114,6 @@ export function activeFilterCount(f: TxFilters, today: ISODate): number {
   if (f.categories.length) n++
   if (f.payments.length) n++
   if (f.type) n++
-  if (f.person) n++
   return n
 }
 
@@ -150,7 +145,6 @@ export function applyFilters(txs: Transaction[], f: TxFilters, categories: Map<s
     if (t.deleted) return false
     if (t.date < start || t.date > end) return false
     if (f.type && t.type !== f.type) return false
-    if (f.person && t.authorId !== f.person) return false
     const category = resolveCategory(categories, t.categoryId)
     if (cats.size && !cats.has(category.id)) return false
     if (pays.size && !(t.payment && pays.has(t.payment))) return false

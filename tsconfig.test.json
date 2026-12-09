@@ -4,6 +4,6 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
     "types": ["node", "vite/client"]
   },
-  "include": ["src/**/*.test.ts", "src/db/test-setup.ts", "apps-script/**/*.ts"],
+  "include": ["src/**/*.test.ts", "src/db/test-setup.ts", "supabase/**/*.ts"],
   "exclude": []
 }

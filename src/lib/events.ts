@@ -12,5 +12,5 @@ export function createEmitter<T = void>() {
   }
 }
 
-/** Disparado depois de qualquer gravação local que precisa ir para a planilha. */
+/** Disparado depois de qualquer gravação local que precisa ir para o servidor. */
 export const localChanges = createEmitter()

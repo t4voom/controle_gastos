@@ -13,7 +13,7 @@ export function BalanceSection() {
   const today = todayISO()
   const account = useAccountBalance(today)
   const [open, setOpen] = useState(false)
-  const mine = account?.mine ?? null
+  const mine = account ?? null
 
   return (
     <Card>
@@ -32,10 +32,10 @@ export function BalanceSection() {
             )
           }
           onClick={() => setOpen(true)}
-          disabled={!account}
+          disabled={account === undefined}
         />
       </div>
-      <StartBalanceSheet open={open} onClose={() => setOpen(false)} today={today} current={mine} shared={account?.shared} />
+      <StartBalanceSheet open={open} onClose={() => setOpen(false)} today={today} current={mine} />
     </Card>
   )
 }

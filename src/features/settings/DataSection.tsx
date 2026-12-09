@@ -10,8 +10,8 @@ import { wipeLocalData } from '@/db/mutations'
 import { hasSampleData, loadSampleData, removeSampleData } from '@/db/sample'
 import { shareOrDownload, transactionsToCSV } from '@/lib/csv'
 import { todayISO } from '@/lib/dates'
-import { isSignedIn, loadConfig } from '@/sync/config'
 import { syncNow } from '@/sync/engine'
+import { isSignedIn, useSession } from '@/sync/session'
 
 /** Exportar CSV, dados de exemplo e limpar o aparelho. */
 export function DataSection() {
@@ -21,7 +21,7 @@ export function DataSection() {
   const sample = useLiveQuery(() => hasSampleData(), [])
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<'wipe' | 'sample' | null>(null)
-  const connected = isSignedIn(loadConfig())
+  const connected = isSignedIn(useSession())
 
   const exportCSV = async () => {
     if (!txs || !categories) return
@@ -50,7 +50,7 @@ export function DataSection() {
 
   const wipe = async () => {
     await wipeLocalData()
-    toast({ title: 'Dados do aparelho apagados', description: connected ? 'Buscando de novo o que está na planilha…' : undefined })
+    toast({ title: 'Dados do aparelho apagados', description: connected ? 'Buscando de novo o que está na nuvem…' : undefined })
     if (connected) void syncNow()
   }
 
@@ -76,7 +76,7 @@ export function DataSection() {
         description={
           <>
             <p>Cria lançamentos, fixos e orçamentos fictícios para você ver o app funcionando. Dá para remover depois com um toque.</p>
-            {connected && <p className="text-warning">Com a planilha conectada, eles também serão enviados para ela (e apagados de lá ao remover).</p>}
+            {connected && <p className="text-warning">Eles também vão para a nuvem (e saem de lá ao remover).</p>}
           </>
         }
         confirmLabel="Carregar"
@@ -93,13 +93,13 @@ export function DataSection() {
             <p>Todos os lançamentos, categorias, orçamentos e fixos guardados neste aparelho serão apagados.</p>
             {pending > 0 && (
               <p className="font-medium text-danger">
-                {pending} {pending === 1 ? 'alteração ainda não foi enviada' : 'alterações ainda não foram enviadas'} para a planilha e {pending === 1 ? 'será perdida' : 'serão perdidas'}.
+                {pending} {pending === 1 ? 'alteração ainda não foi enviada' : 'alterações ainda não foram enviadas'} para a nuvem e {pending === 1 ? 'será perdida' : 'serão perdidas'}.
               </p>
             )}
             {connected ? (
-              <p>A planilha não é alterada: o que está nela volta na próxima sincronização.</p>
+              <p>A nuvem não é alterada: o que está lá volta na próxima sincronização.</p>
             ) : (
-              <p className="font-medium text-danger">Sem planilha conectada, isso não tem volta.</p>
+              <p className="font-medium text-danger">Sem estar logado, isso não tem volta.</p>
             )}
           </>
         }

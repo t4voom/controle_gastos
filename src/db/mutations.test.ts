@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OUTROS_ID } from '@/domain/categories'
 import { localChanges } from '@/lib/events'
 import {
-  adoptStartBalance,
   budgetId,
   createTransactions,
   deleteCategory,
@@ -163,23 +162,11 @@ describe('mutations', () => {
     expect(await db.settings.get('monthlyBudgetCents')).toMatchObject({ deleted: false, value: '100' })
   })
 
-  it('saldo do aparelho passa para a conta ao entrar', async () => {
+  it('saldo fica numa chave só (cada conta tem os próprios dados)', async () => {
     const start = { amountCents: 12_345, date: '2026-12-09', setAt: null }
     await saveStartBalance(start)
-    expect(await adoptStartBalance('u1')).toBe(true)
-    expect(await db.settings.get('saldoInicial')).toBeUndefined()
-    expect(await db.outbox.get('settings:saldoInicial')).toBeUndefined()
-    expect(JSON.parse((await db.settings.get('saldoInicial:u1'))!.value)).toEqual(start)
-    expect(await db.outbox.get('settings:saldoInicial:u1')).toBeDefined()
-    expect(await adoptStartBalance('u1')).toBe(false)
-  })
-
-  it('não troca um saldo que a conta já tem', async () => {
-    await setSetting('saldoInicial:u1', '{"amountCents":1,"date":"2026-12-01","setAt":null}')
-    await saveStartBalance({ amountCents: 999, date: '2026-12-09', setAt: null })
-    await adoptStartBalance('u1')
-    expect((await db.settings.get('saldoInicial:u1'))!.value).toContain('"amountCents":1,')
-    expect(await db.settings.get('saldoInicial')).toBeUndefined()
+    expect(JSON.parse((await db.settings.get('saldoInicial'))!.value)).toEqual(start)
+    expect(await db.outbox.get('settings:saldoInicial')).toBeDefined()
   })
 
   it('remover o saldo', async () => {

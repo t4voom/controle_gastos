@@ -38,17 +38,22 @@ jobs:
         env:
           # Publica em https://<usuario>.github.io/<repositorio>/
           BASE_PATH: /${{ github.event.repository.name }}/
-          # Planilha do app (opcional). Fica em Settings › Secrets and variables ›
-          # Actions › SHEETS_URL, nunca no código. Com ela, o app só pede e-mail e senha.
-          VITE_SHEETS_URL: ${{ secrets.SHEETS_URL || vars.SHEETS_URL }}
+          # Supabase. Ficam em Settings › Secrets and variables › Actions,
+          # nunca no código. (A chave anon é pública por natureza: quem protege
+          # os dados é o RLS do supabase/schema.sql.)
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
 
-      - name: Conferir a planilha fixa
-        # Só diz sim ou não: a URL nunca aparece no log.
+      - name: Conferir o Supabase
+        # Só diz sim ou não: os valores nunca aparecem no log.
+        env:
+          HAS_URL: ${{ secrets.SUPABASE_URL != '' }}
+          HAS_KEY: ${{ secrets.SUPABASE_ANON_KEY != '' }}
         run: |
-          if grep -qE 'https://script\.google\.com/(a/macros/[^/]+|macros)/s/[A-Za-z0-9_-]+/exec' dist/assets/*.js; then
-            echo "::notice title=Planilha fixa no app: sim::O app abre direto em Entrar (só e-mail e senha)."
+          if [ "$HAS_URL" = "true" ] && [ "$HAS_KEY" = "true" ] && grep -qE 'https://[a-z0-9-]+\.supabase\.(co|in)' dist/assets/*.js; then
+            echo "::notice title=Supabase configurado: sim::O app abre em Entrar e salva os dados no Supabase."
           else
-            echo "::warning title=Planilha fixa no app: não::O secret SHEETS_URL está vazio, com outro nome ou não termina em /exec. Cada aparelho vai precisar informar a URL."
+            echo "::warning title=Supabase configurado: não::Confira os secrets SUPABASE_URL (https://xxxx.supabase.co) e SUPABASE_ANON_KEY. Sem eles o app funciona só no aparelho."
           fi
 
       - name: Fallback de SPA (404 → index)

@@ -1,8 +1,8 @@
 /**
  * Motor de sincronização offline-first.
  *
- *   enviar (push)  → manda a fila local (outbox) para a planilha, em lotes
- *   receber (pull) → busca o que mudou na planilha desde a última vez
+ *   enviar (push)  → manda a fila local (outbox) para o Supabase, em lotes
+ *   receber (pull) → busca o que mudou no Supabase desde a última vez
  *
  * Quando roda:
  *   • ao abrir o app e a cada 3 minutos com o app aberto (push + pull);
@@ -10,18 +10,18 @@
  *   • quando a internet volta e quando o app volta a ficar visível;
  *   • no botão "Sincronizar agora".
  */
-import { claimUnownedTransactions, generateDueRecurring, queueEverything } from '@/db/mutations'
+import { generateDueRecurring, queueEverything } from '@/db/mutations'
 import { db, getMeta, setMeta, type OutboxEntry } from '@/db/schema'
 import { TABLES, type TableName } from '@/domain/types'
 import { todayISO } from '@/lib/dates'
 import { localChanges } from '@/lib/events'
-import { pull, push, SyncError, type ChangeSet, type SyncErrorCode } from './api'
-import { configChanges, dropSession, isSignedIn, loadConfig, type SheetsConfig } from './config'
+import { SyncError, toSyncError, type SyncErrorCode } from './errors'
 import { applyRemote } from './merge'
-import { savePeople } from './people'
 import { sanitizeRecords } from './sanitize'
+import { isSignedIn, loadSession, markSignedOut, sessionChanges, updateSessionUser, type SessionUser } from './session'
+import { supabaseConfigured, supabaseRemote, type ChangeSet, type RemoteStore } from './supabase'
 
-/** `signedOut`: há planilha, mas a pessoa precisa entrar (saiu ou a sessão expirou). */
+/** `unconfigured`: o deploy não tem as chaves do Supabase. `signedOut`: falta entrar. */
 export type SyncPhase = 'unconfigured' | 'signedOut' | 'idle' | 'syncing' | 'offline' | 'error'
 
 export interface SyncState {
@@ -85,23 +85,32 @@ export const syncStore = {
 
 /* ── Sincronização ────────────────────────────────────────── */
 
+let remote: RemoteStore = supabaseRemote
+let configured = supabaseConfigured
+
+/** Para testes: troca o servidor por um em memória. */
+export function __setRemote(next: RemoteStore | null) {
+  remote = next ?? supabaseRemote
+  configured = next ? () => true : supabaseConfigured
+}
+
 let running: Promise<SyncReport> | null = null
 let pendingRerun: { pull: boolean } | null = null
 let lastAttemptAt = 0
 
 export interface SyncOptions {
-  /** Também buscar mudanças da planilha (padrão: true). */
+  /** Também buscar mudanças do servidor (padrão: true). */
   pull?: boolean
 }
 
 export function syncNow(opts: SyncOptions = {}): Promise<SyncReport> {
   const wantPull = opts.pull !== false
-  const config = loadConfig()
-  if (!config) {
+  if (!configured()) {
     setState({ phase: 'unconfigured', error: null })
     return Promise.resolve({ ok: true, pushed: 0, pulled: 0 })
   }
-  if (!isSignedIn(config)) {
+  const session = loadSession()
+  if (!isSignedIn(session)) {
     // Mantém o aviso de sessão expirada, se foi isso que aconteceu.
     setState({ phase: 'signedOut', error: state.error?.code === 'UNAUTHORIZED' ? state.error : null })
     return Promise.resolve({ ok: true, pushed: 0, pulled: 0 })
@@ -110,7 +119,7 @@ export function syncNow(opts: SyncOptions = {}): Promise<SyncReport> {
     pendingRerun = { pull: (pendingRerun?.pull ?? false) || wantPull }
     return running
   }
-  running = runSync(config, wantPull).finally(() => {
+  running = runSync(session.user, wantPull).finally(() => {
     running = null
     const next = pendingRerun
     pendingRerun = null
@@ -119,50 +128,53 @@ export function syncNow(opts: SyncOptions = {}): Promise<SyncReport> {
   return running
 }
 
-async function runSync(config: SheetsConfig, wantPull: boolean): Promise<SyncReport> {
+async function runSync(user: SessionUser, wantPull: boolean): Promise<SyncReport> {
   lastAttemptAt = Date.now()
   setState({ phase: 'syncing' })
   let pushed = 0
   let pulled = 0
   try {
-    await ensureTarget(config)
-    pushed += await pushAll(config)
+    // A sessão do servidor tem que ser da mesma pessoa que o app mostra.
+    const serverUser = await remote.userId()
+    if (serverUser !== user.id) throw new SyncError('UNAUTHORIZED')
+    await ensureTarget(user.id)
+    pushed += await pushAll(user.id)
     if (wantPull) {
-      pulled = await pullAll(config)
+      pulled = await pullAll()
       const generated = await generateDueRecurring(todayISO())
-      if (generated.length) pushed += await pushAll(config)
+      if (generated.length) pushed += await pushAll(user.id)
+      const profile = await remote.profile(user.id)
+      if (!profile) throw new SyncError('UNAUTHORIZED')
+      updateSessionUser({ name: profile.name || user.name, role: profile.role })
     }
     setState({ phase: 'idle', error: null, lastSyncAt: new Date().toISOString() })
     return { ok: true, pushed, pulled }
   } catch (err) {
-    const error = err instanceof SyncError ? err : new SyncError('SERVER', err instanceof Error ? err.message : String(err))
+    const error = toSyncError(err)
     if (error.code === 'UNAUTHORIZED') {
       // Sessão recusada: os dados continuam no aparelho; falta só entrar de novo.
       setState({ phase: 'signedOut', error: { code: error.code, message: error.message } })
-      dropSession()
+      markSignedOut()
       return { ok: false, pushed, pulled, error }
     }
     setState({ phase: error.code === 'OFFLINE' ? 'offline' : 'error', error: { code: error.code, message: error.message } })
-    if (error.code === 'BUSY') scheduleSync({ pull: wantPull }, 5_000)
     return { ok: false, pushed, pulled, error }
   }
 }
 
 /**
- * Primeira conexão ou planilha nova (URL mudou): zera o cursor e coloca
- * TODOS os dados locais na fila, para repovoar a planilha.
+ * Primeira sincronização desta conta neste aparelho: zera o cursor e coloca
+ * TODOS os dados locais na fila (ex.: as categorias padrão).
  */
-async function ensureTarget(config: SheetsConfig) {
+async function ensureTarget(userId: string) {
   const target = await getMeta<string>(TARGET_KEY)
-  const url = config.url.trim()
-  if (target === url) return
+  if (target === userId) return
   await setMeta(CURSOR_KEY, null)
-  if (config.user) await claimUnownedTransactions(config.user.id)
   await queueEverything()
-  await setMeta(TARGET_KEY, url)
+  await setMeta(TARGET_KEY, userId)
 }
 
-async function pushAll(config: SheetsConfig): Promise<number> {
+async function pushAll(userId: string): Promise<number> {
   let total = 0
   for (let round = 0; round < 100; round++) {
     const entries = await db.outbox.orderBy('queuedAt').limit(BATCH_SIZE).toArray()
@@ -181,7 +193,7 @@ async function pushAll(config: SheetsConfig): Promise<number> {
     }
     if (missing.length) await db.outbox.bulkDelete(missing)
     const hasData = Object.values(changes).some((list) => list && list.length)
-    if (hasData) await push(config, changes)
+    if (hasData) await remote.push(userId, changes)
     await removeSent(entries)
     total += entries.length - missing.length
   }
@@ -197,17 +209,16 @@ async function removeSent(entries: OutboxEntry[]) {
   })
 }
 
-async function pullAll(config: SheetsConfig): Promise<number> {
+async function pullAll(): Promise<number> {
   const cursor = await getMeta<string | null>(CURSOR_KEY)
-  const since = cursor ? new Date(Date.parse(cursor) - CURSOR_OVERLAP_MS).toISOString() : undefined
-  const result = await pull(config, since)
-  if (result.people) savePeople(result.people)
+  const since = cursor ? new Date(Date.parse(cursor) - CURSOR_OVERLAP_MS).toISOString() : null
+  const result = await remote.pull(since)
   let applied = 0
   for (const table of TABLES) {
     const records = sanitizeRecords(table, result.data?.[table])
     applied += (await applyRemote(table, records)).applied
   }
-  await setMeta(CURSOR_KEY, result.serverTime)
+  if (result.cursor) await setMeta(CURSOR_KEY, result.cursor)
   return applied
 }
 
@@ -232,10 +243,18 @@ let stopAuto: (() => void) | null = null
 export function startAutoSync(): () => void {
   if (stopAuto) return stopAuto
   const offLocal = localChanges.on(() => scheduleSync({ pull: false }))
-  const offConfig = configChanges.on(() => void syncNow())
+  // Ao entrar (ou ao sair), sincroniza/atualiza o status na hora.
+  let wasSignedIn = isSignedIn(loadSession())
+  const offSession = sessionChanges.on((s) => {
+    const now = isSignedIn(s)
+    if (now !== wasSignedIn) {
+      wasSignedIn = now
+      void syncNow()
+    }
+  })
   const onOnline = () => void syncNow()
   const onOffline = () => {
-    if (isSignedIn(loadConfig())) setState({ phase: 'offline' })
+    if (isSignedIn(loadSession())) setState({ phase: 'offline' })
   }
   const onVisible = () => {
     if (document.visibilityState === 'visible' && Date.now() - lastAttemptAt > 30_000) void syncNow()
@@ -250,7 +269,7 @@ export function startAutoSync(): () => void {
 
   stopAuto = () => {
     offLocal()
-    offConfig()
+    offSession()
     window.removeEventListener('online', onOnline)
     window.removeEventListener('offline', onOffline)
     document.removeEventListener('visibilitychange', onVisible)
@@ -264,6 +283,7 @@ export function startAutoSync(): () => void {
 export function __resetSyncState() {
   running = null
   pendingRerun = null
+  lastAttemptAt = 0
   if (debounceTimer) clearTimeout(debounceTimer)
   debounceTimer = null
   state = { phase: 'unconfigured', lastSyncAt: null, error: null }

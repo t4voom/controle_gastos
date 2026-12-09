@@ -2,9 +2,8 @@ import { AlertCircle, Eye, EyeOff, LockKeyhole, Mail, User } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
-import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/cn'
-import { initials } from '@/sync/people'
+import { initials } from '@/sync/session'
 
 export function PasswordField({
   label = 'Senha',
@@ -62,24 +61,6 @@ export function ErrorNote({ message }: { message: string | null }) {
   )
 }
 
-/** "Enviar os lançamentos deste aparelho para a planilha?" (só aparece se houver algum). */
-export function LocalDataChoice({ count, keep, onChange }: { count: number; keep: boolean; onChange: (keep: boolean) => void }) {
-  if (count === 0) return null
-  return (
-    <div className="flex items-start justify-between gap-4 rounded-lg border border-line bg-surface/60 p-3">
-      <div className="min-w-0 text-small">
-        <p className="font-medium text-fg">
-          Enviar {count === 1 ? 'o lançamento' : `os ${count} lançamentos`} deste aparelho
-        </p>
-        <p className="text-fg-subtle">
-          {keep ? 'Eles vão para a planilha junto com os outros.' : 'Eles serão apagados deste aparelho antes de conectar.'}
-        </p>
-      </div>
-      <Switch checked={keep} onChange={onChange} label="Enviar lançamentos deste aparelho" />
-    </div>
-  )
-}
-
 export function Avatar({ name, className, muted }: { name: string; className?: string; muted?: boolean }) {
   return (
     <span
@@ -97,7 +78,7 @@ export function Avatar({ name, className, muted }: { name: string; className?: s
 
 export function NameField({ value, onChange, error }: { value: string; onChange: (v: string) => void; error: string | null }) {
   return (
-    <Field label="Seu nome" error={error} hint="Aparece na coluna “Quem” da planilha.">
+    <Field label="Seu nome" error={error}>
       {(id) => (
         <div className="relative">
           <User className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-fg-subtle" />

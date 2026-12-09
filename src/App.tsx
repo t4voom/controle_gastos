@@ -1,6 +1,6 @@
 import { MotionConfig } from 'framer-motion'
 import { lazy, Suspense, useEffect } from 'react'
-import { HashRouter, Route, Routes } from 'react-router'
+import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { bootstrap } from '@/app/bootstrap'
 import { AppShell } from '@/components/app/app-shell'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -22,6 +22,7 @@ const loaders = {
   settings: () => import('@/features/settings/SettingsPage'),
   connect: () => import('@/features/account/ConnectPage'),
   invite: () => import('@/features/account/InvitePage'),
+  newPassword: () => import('@/features/account/NewPasswordPage'),
 }
 const TransactionsPage = lazy(loaders.transactions)
 const SummaryPage = lazy(loaders.summary)
@@ -32,6 +33,7 @@ const CategoriesPage = lazy(loaders.categories)
 const SettingsPage = lazy(loaders.settings)
 const ConnectPage = lazy(loaders.connect)
 const InvitePage = lazy(loaders.invite)
+const NewPasswordPage = lazy(loaders.newPassword)
 
 function prefetchPages() {
   const run = () => Object.values(loaders).forEach((load) => void load().catch(() => {}))
@@ -73,9 +75,10 @@ export function App() {
             <Route path="fixos" element={page(<RecurringPage />)} />
             <Route path="categorias" element={page(<CategoriesPage />)} />
             <Route path="config" element={page(<SettingsPage />)} />
-            <Route path="conectar" element={page(<ConnectPage />)} />
             <Route path="entrar" element={page(<ConnectPage />)} />
+            <Route path="conectar" element={<Navigate to="/entrar" replace />} />
             <Route path="convite" element={page(<InvitePage />)} />
+            <Route path="nova-senha" element={page(<NewPasswordPage />)} />
             <Route path="*" element={<HomePage />} />
           </Route>
         </Routes>

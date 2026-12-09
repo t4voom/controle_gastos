@@ -9,7 +9,7 @@ coverage/
 *.log
 npm-debug.log*
 
-# Segredos — NUNCA versionar (token e URL do Web App ficam só no aparelho)
+# Segredos — NUNCA versionar (chaves do Supabase ficam nos secrets do GitHub)
 .env
 .env.*
 !.env.example
@@ -17,9 +17,9 @@ npm-debug.log*
 *.pem
 *.key
 secrets.*
-.clasp.json
-.clasprc.json
-apps-script/.clasp.json
+supabase/.temp/
+supabase/.env
+service_role*
 creds*.json
 credentials*.json
 

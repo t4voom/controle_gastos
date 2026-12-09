@@ -1,5 +1,6 @@
 import { ensureDefaultCategories, generateDueRecurring } from '@/db/mutations'
 import { todayISO } from '@/lib/dates'
+import { watchAuth } from '@/sync/auth'
 import { startAutoSync } from '@/sync/engine'
 
 let started: Promise<void> | null = null
@@ -28,6 +29,8 @@ export function bootstrap(): Promise<void> {
     } catch {
       /* navegador sem suporte */
     }
+    // Antes de tudo: o Supabase lê o link do e-mail (?code=…) e avisa se a sessão caiu.
+    watchAuth()
     await ensureDefaultCategories()
     await launchDueRecurring()
     startAutoSync()

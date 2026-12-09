@@ -1,5 +1,5 @@
 /**
- * Mescla registros vindos da planilha com o banco local.
+ * Mescla registros vindos do servidor com o banco local.
  * Regra única (last-write-wins): vence o `updatedAt` mais recente.
  */
 import { db, outboxKey } from '@/db/schema'

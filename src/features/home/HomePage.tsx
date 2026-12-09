@@ -155,7 +155,7 @@ export default function HomePage() {
         </motion.div>
       </motion.div>
 
-      <StartBalanceSheet open={balanceOpen} onClose={() => setBalanceOpen(false)} today={today} current={account?.mine ?? null} shared={account?.shared} />
+      <StartBalanceSheet open={balanceOpen} onClose={() => setBalanceOpen(false)} today={today} current={account ?? null} />
     </PullToRefresh>
   )
 }

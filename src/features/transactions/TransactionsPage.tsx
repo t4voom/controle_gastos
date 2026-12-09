@@ -18,8 +18,6 @@ import { cn } from '@/lib/cn'
 import { dayHeaderLabel, todayISO } from '@/lib/dates'
 import { formatBRL } from '@/lib/format'
 import { syncNow } from '@/sync/engine'
-import { firstName, usePeople } from '@/sync/people'
-import { useSheetsConfig } from '@/sync/useConfig'
 import { useTransactionEditor } from './TransactionEditor'
 import { FiltersSheet } from './FiltersSheet'
 import { activeFilterCount, applyFilters, defaultFilters, filtersFromParams, filtersToParams, periodLabel, type TxFilters } from './filters'
@@ -37,8 +35,6 @@ export default function TransactionsPage() {
   const categories = useCategories()
   const { openNew, openEdit, deleteWithUndo } = useTransactionEditor()
   const [sheet, setSheet] = useState({ open: false, session: 0 })
-  const people = usePeople()
-  const meId = useSheetsConfig()?.user?.id
 
   const update = (next: TxFilters, replace = false) => setParams(filtersToParams(next, today), { replace })
   const patch = (p: Partial<TxFilters>, replace = false) => update({ ...filters, ...p }, replace)
@@ -96,11 +92,6 @@ export default function TransactionsPage() {
       color: c?.color,
       onRemove: () => patch({ categories: filters.categories.filter((x) => x !== id) }),
     })
-  }
-  if (filters.person) {
-    const who = people.find((p) => p.id === filters.person)
-    const label = filters.person === meId ? 'Meus lançamentos' : `Lançados por ${who ? firstName(who.name) : 'outra pessoa'}`
-    chips.push({ key: 'person', label, onRemove: () => patch({ person: null }) })
   }
   for (const p of filters.payments) chips.push({ key: `pag-${p}`, label: PAYMENT_LABELS[p], onRemove: () => patch({ payments: filters.payments.filter((x) => x !== p) }) })
 

@@ -17,7 +17,7 @@ interface BalanceCardProps {
   monthName: string
   totals: Totals | undefined
   /** Saldo em conta (undefined: carregando). */
-  account: AccountBalance | undefined
+  account: AccountBalance | null | undefined
   /** Abre o painel para informar ou ajustar o saldo. */
   onAccount: () => void
   /** Mostra o convite para informar o saldo (quando ainda não há). */
@@ -26,13 +26,13 @@ interface BalanceCardProps {
 }
 
 export function BalanceCard({ monthName, totals, account, onAccount, showHint, onDismissHint }: BalanceCardProps) {
-  const mine = account?.mine ?? null
+  const mine = account ?? null
   const ready = totals !== undefined && account !== undefined
   const value = mine ? mine.cents : (totals?.balance ?? 0)
   return (
     <Card className="hero-surface relative overflow-hidden border-line-strong p-6">
       <div className="flex items-center justify-between gap-3">
-        <Eyebrow>{mine ? (account?.shared ? 'Seu saldo em conta' : 'Saldo em conta') : `Saldo de ${monthName}`}</Eyebrow>
+        <Eyebrow>{mine ? 'Saldo em conta' : `Saldo de ${monthName}`}</Eyebrow>
         {mine && (
           <button type="button" onClick={onAccount} className="-my-1.5 -mr-2 rounded-full px-2.5 py-1.5 text-caption font-medium text-accent transition-colors hover:bg-surface">
             Ajustar
@@ -50,11 +50,6 @@ export function BalanceCard({ monthName, totals, account, onAccount, showHint, o
         <p className="mt-1 text-small text-fg-subtle">
           {capitalize(monthName)}:{' '}
           <span className={cn('tabular font-medium', totals.balance < 0 ? 'text-expense' : totals.balance > 0 ? 'text-income' : 'text-fg-muted')}>{formatBRL(totals.balance, { signed: true })}</span>
-          {account && account.all.length > 1 && (
-            <>
-              {' · '}Juntos: <span className="tabular font-medium text-fg-muted">{formatBRL(account.total)}</span>
-            </>
-          )}
         </p>
       )}
       <div className="mt-6 grid grid-cols-2 gap-3">

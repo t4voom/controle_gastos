@@ -51,7 +51,7 @@ export default defineConfig({
         id: base,
         name: 'Controle de Gastos',
         short_name: 'Gastos',
-        description: 'Controle de gastos pessoais rápido, offline e sincronizado com o Google Sheets.',
+        description: 'Controle de gastos pessoais rápido, offline e salvo na nuvem com login.',
         lang: 'pt-BR',
         dir: 'ltr',
         start_url: base,
@@ -80,8 +80,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
-        // Requisições ao Google Apps Script nunca passam pelo cache: sempre rede.
-        navigateFallbackDenylist: [/^\/macros\//],
+        // As chamadas ao Supabase (outro domínio) nunca passam pelo cache: sempre rede.
       },
       devOptions: {
         enabled: false,
@@ -90,7 +89,7 @@ export default defineConfig({
   ],
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts', 'apps-script/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'supabase/**/*.test.ts'],
     restoreMocks: true,
   },
 })
